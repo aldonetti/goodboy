@@ -18,15 +18,21 @@ const CAPABILITIES: ProviderCapabilities = {
   fileEdits: true,
   contextWindow: 1_000_000,
   defaultModel: 'claude-opus-4-8',
-  availableModels: ['claude-opus-4-8', 'claude-opus-4-7', 'claude-sonnet-4-6', 'claude-haiku-4-5'],
+  availableModels: [
+    'claude-opus-4-8',
+    'claude-fable-5',
+    'claude-opus-4-7',
+    'claude-sonnet-4-6',
+    'claude-haiku-4-5',
+  ],
 };
 
-export interface ClaudeAdapterDeps {
+export type ClaudeAdapterDeps = {
   readonly binary?: string;
   readonly now?: () => IsoDateTime;
   readonly spawnFn?: typeof spawn;
   readonly onUnknown?: (type: string, payload: unknown) => void;
-}
+};
 
 export class ClaudeAdapter implements ProviderAdapter {
   readonly id = 'anthropic' as const;
@@ -186,14 +192,18 @@ async function* spawnClaude(
         continue;
       }
       if (ended) {
-        if (error) throw error;
+        if (error) {
+          throw error;
+        }
         return;
       }
       const value = await new Promise<IteratorResult<TurnEvent>>((resolve, reject) => {
         resolver = resolve;
         rejector = reject;
       });
-      if (value.done) return;
+      if (value.done) {
+        return;
+      }
       yield value.value;
     }
   } finally {

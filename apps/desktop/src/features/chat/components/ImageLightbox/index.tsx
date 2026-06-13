@@ -2,33 +2,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
-interface Props {
+type Props = {
   readonly src: string;
   readonly alt: string;
   readonly onClose: () => void;
-}
+  readonly media?: 'image' | 'pdf';
+};
 
 const EXIT_MS = 180;
 
-/**
- * Full-viewport image preview: backdrop blur, centered image, X / Esc /
- * click-outside to dismiss. Rendered via portal so it escapes any
- * `overflow: hidden` ancestor and stacks above everything.
- *
- * Three-phase lifecycle keeps mount and unmount animated:
- *   `enter`  initial paint with hidden classes
- *   `open`   visible classes applied next frame, CSS transitions in
- *   `leave`  hidden classes reapplied, parent's `onClose` fires after
- *            the exit transition so the unmount happens at the end of
- *            the animation, not the start.
- */
-export function ImageLightbox({ src, alt, onClose }: Props) {
+export const ImageLightbox = ({ src, alt, onClose, media = 'image' }: Props) => {
   const [phase, setPhase] = useState<'enter' | 'open' | 'leave'>('enter');
   const exitTimerRef = useRef<number | null>(null);
 
-  // Two rAFs so the browser commits the initial `enter` classes to a paint
-  // before we flip to `open`. A single rAF batches with the initial render
-  // on some browsers and skips the transition entirely.
   useEffect(() => {
     const id = requestAnimationFrame(() => {
       requestAnimationFrame(() => setPhase('open'));
@@ -41,7 +27,9 @@ export function ImageLightbox({ src, alt, onClose }: Props) {
   }, []);
 
   useEffect(() => {
-    if (phase !== 'leave') return;
+    if (phase !== 'leave') {
+      return;
+    }
     exitTimerRef.current = window.setTimeout(onClose, EXIT_MS);
     return () => {
       if (exitTimerRef.current !== null) {
@@ -53,7 +41,9 @@ export function ImageLightbox({ src, alt, onClose }: Props) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') requestClose();
+      if (event.key === 'Escape') {
+        requestClose();
+      }
     };
     window.addEventListener('keydown', onKey);
     const prevOverflow = document.body.style.overflow;
@@ -87,17 +77,26 @@ export function ImageLightbox({ src, alt, onClose }: Props) {
       >
         <X size={18} aria-hidden />
       </button>
-      <img
-        src={src}
-        alt={alt}
-        // Stop propagation so clicking the image itself doesn't dismiss.
-        // Only the surrounding backdrop closes the preview.
-        onClick={(event) => event.stopPropagation()}
-        className={`max-h-full max-w-full rounded-lg object-contain shadow-2xl transition-all duration-[180ms] ease-out ${
-          visible ? 'scale-100 opacity-100' : 'scale-95 opacity-0'
-        }`}
-      />
+      {media === 'pdf' ? (
+        <iframe
+          src={src}
+          title={alt}
+          onClick={(event) => event.stopPropagation()}
+          className={`h-full w-full max-w-3xl rounded-lg bg-white shadow-2xl transition-all duration-[180ms] ease-out ${
+            visible ? 'scale-100 opacity-100' : 'scale-95 opacity-0'
+          }`}
+        />
+      ) : (
+        <img
+          src={src}
+          alt={alt}
+          onClick={(event) => event.stopPropagation()}
+          className={`max-h-full max-w-full rounded-lg object-contain shadow-2xl transition-all duration-[180ms] ease-out ${
+            visible ? 'scale-100 opacity-100' : 'scale-95 opacity-0'
+          }`}
+        />
+      )}
     </div>,
     document.body,
   );
-}
+};

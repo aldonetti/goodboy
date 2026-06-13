@@ -28,11 +28,16 @@ const PROVIDER_ID_TO_NAME: Readonly<Record<ProviderId, ProviderName>> = {
   gemini: 'gemini',
 };
 
-export async function resolveProvider(input: ResolveProviderInput): Promise<RoutingDecision> {
+export const resolveProvider = async (input: ResolveProviderInput): Promise<RoutingDecision> => {
   const { sessionPreference, turnOverride, connectedProviders, budgetChecker, getDefaultModel } =
     input;
 
   const useOverride = turnOverride !== undefined && sessionPreference.allowTurnOverride;
+
+  const enabled = sessionPreference.enabledProviders;
+  const enabledSet = enabled && enabled.length > 0 ? new Set<ProviderId>(enabled) : null;
+  const isEnabled = (provider: ProviderId): boolean =>
+    enabledSet === null || enabledSet.has(provider);
 
   const preferredProvider: ProviderId = useOverride
     ? turnOverride!.providerId
@@ -41,14 +46,16 @@ export async function resolveProvider(input: ResolveProviderInput): Promise<Rout
   const preferredModel =
     useOverride && turnOverride!.model !== undefined
       ? turnOverride!.model
-      : (sessionPreference.defaultModel ?? getDefaultModel(preferredProvider));
+      : preferredProvider === sessionPreference.defaultProvider
+        ? (sessionPreference.defaultModel ?? getDefaultModel(preferredProvider))
+        : getDefaultModel(preferredProvider);
 
   const preferredName = PROVIDER_ID_TO_NAME[preferredProvider];
   const preferredConnected = connectedProviders.includes(preferredProvider);
+  const preferredAllowed = useOverride || isEnabled(preferredProvider);
   const preferredResult = await budgetChecker.checkProviderBudget(preferredName, 'monthly');
 
-  // Preferred is usable only when it's connected AND within budget.
-  if (preferredConnected && !preferredResult.exceeded) {
+  if (preferredConnected && preferredAllowed && !preferredResult.exceeded) {
     return {
       selectedProvider: preferredProvider,
       selectedModel: preferredModel,
@@ -57,12 +64,13 @@ export async function resolveProvider(input: ResolveProviderInput): Promise<Rout
     };
   }
 
-  // Fall back to a connected provider within budget. Disconnection of the
-  // preferred provider triggers a fallback too, not just budget: a
-  // disconnected-but-under-budget preferred used to be selected anyway and the
-  // turn then failed downstream.
   for (const candidate of connectedProviders) {
-    if (candidate === preferredProvider) continue;
+    if (candidate === preferredProvider) {
+      continue;
+    }
+    if (!isEnabled(candidate)) {
+      continue;
+    }
 
     const candidateName = PROVIDER_ID_TO_NAME[candidate];
     const candidateResult = await budgetChecker.checkProviderBudget(candidateName, 'monthly');
@@ -71,18 +79,14 @@ export async function resolveProvider(input: ResolveProviderInput): Promise<Rout
       return {
         selectedProvider: candidate,
         selectedModel: getDefaultModel(candidate),
-        // Disconnection takes precedence over budget as the labeled cause.
-        reason: preferredConnected ? 'fallback-budget' : 'fallback-disconnected',
+        reason:
+          preferredConnected && preferredAllowed ? 'fallback-budget' : 'fallback-disconnected',
         fallbackUsed: true,
         fallbackFrom: preferredProvider,
       };
     }
   }
 
-  // No usable fallback. If the preferred is only disconnected (not over budget),
-  // hand it back unchanged so the caller's auth-required flow can prompt a
-  // reconnect; reporting 'all-exceeded' here would show a misleading budget
-  // message.
   if (!preferredConnected) {
     return {
       selectedProvider: preferredProvider,
@@ -98,4 +102,4 @@ export async function resolveProvider(input: ResolveProviderInput): Promise<Rout
     reason: 'all-exceeded',
     fallbackUsed: false,
   };
-}
+};

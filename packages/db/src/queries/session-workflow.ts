@@ -4,17 +4,21 @@ import type {
   WorkflowId,
   WorkflowRun,
   WorkflowRunId,
+  WorkflowTriggerMode,
 } from '@goodboy/types';
 import type { Database } from '../client';
 
-interface SessionWorkflowRow {
+type SessionWorkflowRow = {
   workflow_run_id: string;
   workflow_id: string;
   ordinal: number;
   current_step_ordinal: number;
   auto_run: number;
+  trigger_mode: string;
+  chain_after_run_id: string | null;
+  goal: string | null;
   discarded_at: string | null;
-}
+};
 
 function toWorkflowRun(row: SessionWorkflowRow): WorkflowRun {
   return {
@@ -23,20 +27,25 @@ function toWorkflowRun(row: SessionWorkflowRow): WorkflowRun {
     ordinal: row.ordinal,
     currentStep: row.current_step_ordinal,
     autoRun: row.auto_run !== 0,
+    triggerMode: row.trigger_mode as WorkflowTriggerMode,
+    ...(row.chain_after_run_id != null && {
+      chainAfterId: row.chain_after_run_id as WorkflowRunId,
+    }),
+    ...(row.goal != null && row.goal !== '' && { goal: row.goal }),
     ...(row.discarded_at != null && { discardedAt: row.discarded_at as IsoDateTime }),
   };
 }
 
-export async function listWorkflowsForSession(
+export const listWorkflowsForSession = async (
   db: Database,
   sessionId: SessionId,
-): Promise<ReadonlyArray<WorkflowRun>> {
+): Promise<ReadonlyArray<WorkflowRun>> => {
   const rows = await db.select<SessionWorkflowRow>(
-    'SELECT workflow_run_id, workflow_id, ordinal, current_step_ordinal, auto_run, discarded_at FROM session_workflows WHERE session_id = ? ORDER BY ordinal ASC',
+    'SELECT workflow_run_id, workflow_id, ordinal, current_step_ordinal, auto_run, trigger_mode, chain_after_run_id, goal, discarded_at FROM session_workflows WHERE session_id = ? ORDER BY ordinal ASC',
     [sessionId],
   );
   return rows.map(toWorkflowRun);
-}
+};
 
 async function bumpSessionUpdatedAt(
   db: Database,
@@ -49,14 +58,17 @@ async function bumpSessionUpdatedAt(
   ]);
 }
 
-export async function attachWorkflowToSession(
+export const attachWorkflowToSession = async (
   db: Database,
   sessionId: SessionId,
   workflowRunId: WorkflowRunId,
   workflowId: WorkflowId,
   autoRun: boolean,
   updatedAt: IsoDateTime,
-): Promise<void> {
+  goal?: string,
+  triggerMode: WorkflowTriggerMode = 'immediate',
+  chainAfterRunId?: WorkflowRunId,
+): Promise<void> => {
   const maxOrdinal = await db.select<{ max_ordinal: number | null }>(
     'SELECT MAX(ordinal) as max_ordinal FROM session_workflows WHERE session_id = ?',
     [sessionId],
@@ -64,30 +76,40 @@ export async function attachWorkflowToSession(
   const nextOrdinal = (maxOrdinal[0]?.max_ordinal ?? -1) + 1;
 
   await db.execute(
-    'INSERT INTO session_workflows (workflow_run_id, session_id, workflow_id, ordinal, current_step_ordinal, auto_run) VALUES (?, ?, ?, ?, ?, ?)',
-    [workflowRunId, sessionId, workflowId, nextOrdinal, 0, autoRun ? 1 : 0],
+    'INSERT INTO session_workflows (workflow_run_id, session_id, workflow_id, ordinal, current_step_ordinal, auto_run, goal, trigger_mode, chain_after_run_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [
+      workflowRunId,
+      sessionId,
+      workflowId,
+      nextOrdinal,
+      0,
+      autoRun ? 1 : 0,
+      goal ?? null,
+      triggerMode,
+      chainAfterRunId ?? null,
+    ],
   );
   await bumpSessionUpdatedAt(db, sessionId, updatedAt);
-}
+};
 
-export async function detachWorkflowFromSession(
+export const detachWorkflowFromSession = async (
   db: Database,
   sessionId: SessionId,
   workflowRunId: WorkflowRunId,
   updatedAt: IsoDateTime,
-): Promise<void> {
+): Promise<void> => {
   await db.execute('DELETE FROM session_workflows WHERE workflow_run_id = ?', [workflowRunId]);
   await bumpSessionUpdatedAt(db, sessionId, updatedAt);
-}
+};
 
-export async function updateWorkflowOrder(
+export const updateWorkflowOrder = async (
   db: Database,
   sessionId: SessionId,
   workflowRunIds: ReadonlyArray<WorkflowRunId>,
   updatedAt: IsoDateTime,
-): Promise<void> {
+): Promise<void> => {
   const existing = await db.select<SessionWorkflowRow>(
-    'SELECT workflow_run_id, workflow_id, ordinal, current_step_ordinal, auto_run, discarded_at FROM session_workflows WHERE session_id = ?',
+    'SELECT workflow_run_id, workflow_id, ordinal, current_step_ordinal, auto_run, trigger_mode, chain_after_run_id, goal, discarded_at FROM session_workflows WHERE session_id = ?',
     [sessionId],
   );
   const byRun = new Map(existing.map((r) => [r.workflow_run_id, r]));
@@ -97,9 +119,11 @@ export async function updateWorkflowOrder(
     await db.execute('DELETE FROM session_workflows WHERE session_id = ?', [sessionId]);
     for (const [ordinal, runId] of workflowRunIds.entries()) {
       const prev = byRun.get(runId);
-      if (!prev) continue;
+      if (!prev) {
+        continue;
+      }
       await db.execute(
-        'INSERT INTO session_workflows (workflow_run_id, session_id, workflow_id, ordinal, current_step_ordinal, auto_run, discarded_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO session_workflows (workflow_run_id, session_id, workflow_id, ordinal, current_step_ordinal, auto_run, goal, discarded_at, trigger_mode, chain_after_run_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [
           runId,
           sessionId,
@@ -107,7 +131,10 @@ export async function updateWorkflowOrder(
           ordinal,
           prev.current_step_ordinal,
           prev.auto_run,
+          prev.goal,
           prev.discarded_at,
+          prev.trigger_mode,
+          prev.chain_after_run_id,
         ],
       );
     }
@@ -120,45 +147,59 @@ export async function updateWorkflowOrder(
     await db.exec('ROLLBACK');
     throw err;
   }
-}
+};
 
-export async function discardWorkflowInSession(
+export const discardWorkflowInSession = async (
   db: Database,
   sessionId: SessionId,
   workflowRunId: WorkflowRunId,
   discardedAt: IsoDateTime,
-): Promise<void> {
+): Promise<void> => {
   await db.execute('UPDATE session_workflows SET discarded_at = ? WHERE workflow_run_id = ?', [
     discardedAt,
     workflowRunId,
   ]);
   await bumpSessionUpdatedAt(db, sessionId, discardedAt);
-}
+};
 
-export async function updateSessionWorkflowStep(
+export const updateSessionWorkflowStep = async (
   db: Database,
   sessionId: SessionId,
   workflowRunId: WorkflowRunId,
   stepOrdinal: number,
   updatedAt: IsoDateTime,
-): Promise<void> {
+): Promise<void> => {
   await db.execute(
     'UPDATE session_workflows SET current_step_ordinal = ? WHERE workflow_run_id = ?',
     [stepOrdinal, workflowRunId],
   );
   await bumpSessionUpdatedAt(db, sessionId, updatedAt);
-}
+};
 
-export async function updateSessionWorkflowAutoRun(
+export const updateSessionWorkflowAutoRun = async (
   db: Database,
   sessionId: SessionId,
   workflowRunId: WorkflowRunId,
   autoRun: boolean,
   updatedAt: IsoDateTime,
-): Promise<void> {
+): Promise<void> => {
   await db.execute('UPDATE session_workflows SET auto_run = ? WHERE workflow_run_id = ?', [
     autoRun ? 1 : 0,
     workflowRunId,
   ]);
   await bumpSessionUpdatedAt(db, sessionId, updatedAt);
-}
+};
+
+export const updateSessionWorkflowTriggerMode = async (
+  db: Database,
+  sessionId: SessionId,
+  workflowRunId: WorkflowRunId,
+  mode: WorkflowTriggerMode,
+  updatedAt: IsoDateTime,
+): Promise<void> => {
+  await db.execute('UPDATE session_workflows SET trigger_mode = ? WHERE workflow_run_id = ?', [
+    mode,
+    workflowRunId,
+  ]);
+  await bumpSessionUpdatedAt(db, sessionId, updatedAt);
+};

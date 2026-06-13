@@ -67,6 +67,7 @@ vi.mock('@goodboy/db', () => ({
   upsertContextSlot: vi.fn(),
   insertOpenQuestion: vi.fn(async () => undefined),
   markOpenQuestionsResolvedByText: vi.fn(async () => 0),
+  listResolvedQuestionTextsForSession: vi.fn(async () => []),
   insertTurnEvent: vi.fn(async () => undefined),
   insertTurnEventsBatch: vi.fn(async () => undefined),
   listWorktreesForSessions: vi.fn(async () => new Map()),
@@ -157,17 +158,12 @@ function buildSession(): Session {
     autoRun: false,
     titleUserEdited: false,
     workflowRuns: [],
-    userStatus: 'wip',
     createdAt: now,
     updatedAt: now,
   };
 }
 
-async function* emptyStream(): AsyncIterable<TurnEvent> {
-  // CLI exits without emitting any event, no `done`, no `error`, no
-  // `assistant_text`. Mirrors a provider that runs to completion but
-  // emits no parseable result line.
-}
+async function* emptyStream(): AsyncIterable<TurnEvent> {}
 
 async function* doneOnlyStream(runId: ProviderRunId): AsyncIterable<TurnEvent> {
   yield {

@@ -9,28 +9,24 @@ import {
 } from '../onboarding-store';
 import { useOnboardingProgress, type OnboardingProgress } from '../hooks/useOnboardingProgress';
 
-/**
- * Progressive setup checklist. Floats top-right of the chat area. The X
- * collapses it to the sidebar chip (reopenable), it is not a permanent
- * dismiss. When all six steps land it swaps to a one-time wrap-up; closing
- * that retires onboarding for good. Per plan section G.
- */
-export function OnboardingCard() {
+export const OnboardingCard = () => {
   const progress = useOnboardingProgress();
 
-  if (progress.finished) return null;
-  // Collapsed hides the checklist, but a freshly-completed run still earns
-  // its wrap-up, so the completed state ignores the collapsed flag.
-  if (!progress.isDone && progress.collapsed) return null;
+  if (progress.finished) {
+    return null;
+  }
+  if (!progress.isDone && progress.collapsed) {
+    return null;
+  }
 
   return (
-    <div className="pointer-events-none absolute right-4 top-14 z-20">
+    <div className="pointer-events-none absolute right-4 top-[calc(var(--chat-header-h)+1.5rem)] z-20">
       <div className="pointer-events-auto flex w-full max-w-xs flex-col gap-2 rounded-[6px] border border-border-soft bg-elevated/80 p-3 shadow-md backdrop-blur-sm">
         {progress.isDone ? <CompletedBody /> : <ChecklistBody progress={progress} />}
       </div>
     </div>
   );
-}
+};
 
 function ChecklistBody({ progress }: { progress: OnboardingProgress }) {
   return (
@@ -99,12 +95,12 @@ function CompletedBody() {
   );
 }
 
-interface StepRowProps {
+type StepRowProps = {
   readonly id: OnboardingStepId;
   readonly title: string;
   readonly why: string;
   readonly done: boolean;
-}
+};
 
 function StepRow({ title, why, done }: StepRowProps) {
   return (
@@ -129,14 +125,11 @@ function StepRow({ title, why, done }: StepRowProps) {
   );
 }
 
-/**
- * Compact dotted progress chip, onboarding's permanent home in the sidebar
- * footer. Visible until onboarding is finished; click reopens the checklist
- * card. Six dots fill as steps land.
- */
-export function OnboardingChip() {
+export const OnboardingChip = () => {
   const progress = useOnboardingProgress();
-  if (progress.finished) return null;
+  if (progress.finished) {
+    return null;
+  }
 
   return (
     <button
@@ -158,4 +151,4 @@ export function OnboardingChip() {
       ))}
     </button>
   );
-}
+};

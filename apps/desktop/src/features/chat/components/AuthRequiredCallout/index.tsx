@@ -1,22 +1,22 @@
 import { Button } from '@goodboy/ui';
 import type { ProviderId } from '@goodboy/types';
 import { PROVIDER_LABEL_LOWER } from '../../../../features/providers/providers';
-import { openProviderModal } from '../../../providers/components/ProviderModalHost';
 
-interface Props {
+type Props = {
   readonly providerId: ProviderId;
   readonly identity?: string | null;
   readonly onRefresh: () => void;
-}
+};
 
-export function AuthRequiredCallout({ providerId, identity, onRefresh }: Props) {
+export const AuthRequiredCallout = ({ providerId, identity, onRefresh }: Props) => {
   const label = PROVIDER_LABEL_LOWER[providerId];
 
   const onConnect = () => {
-    // Route through the global provider modal so the user sees the guide +
-    // embedded terminal + escape hatch, instead of firing a background
-    // login that surfaces nothing in the chat view.
-    openProviderModal({ providerId, action: 'login' });
+    window.dispatchEvent(
+      new CustomEvent('goodboy:open-provider-studio', {
+        detail: { providerId, action: 'login' },
+      }),
+    );
   };
 
   return (
@@ -40,4 +40,4 @@ export function AuthRequiredCallout({ providerId, identity, onRefresh }: Props) 
       </div>
     </div>
   );
-}
+};

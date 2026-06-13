@@ -16,6 +16,7 @@ import {
   ArrowRight,
   Ban,
   Check,
+  CheckCheck,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -23,14 +24,18 @@ import {
   DollarSign,
   FolderPlus,
   Gauge,
+  GitCommit,
   GitPullRequest,
   HelpCircle,
   Layers,
+  Link2,
   Loader2,
+  MessageSquareReply,
   Moon,
   MousePointerClick,
   PanelLeftClose,
   PanelLeftOpen,
+  Pause,
   Play,
   Plug,
   Plus,
@@ -42,16 +47,16 @@ import {
   Zap,
   ZapOff,
 } from 'lucide-react';
-import { SessionSettingsDialog } from '../../../session/components/SessionSettingsDialog';
 import { GuideDialog } from '../../../settings/components/GuideDialog';
 import { NotificationCenter } from '../../../../features/notifications/components/NotificationCenter';
-import { MAX_WORKSPACES, WORKSPACE_FEATURES } from '../../../../shared/lib/features';
+import { WORKSPACE_FEATURES } from '../../../../shared/lib/features';
 import { DogMascot } from '../../../../shared/components/DogMascot';
 import { UpdateIndicator } from '../../../updater/components/UpdateIndicator';
 import { OnboardingChip } from '../../../onboarding/OnboardingCard';
 import type {
   Agent,
   AgentId,
+  ProviderId,
   ProviderRunId,
   Session,
   SessionId,
@@ -75,8 +80,6 @@ import {
   useSessions,
   useWorkspaces,
 } from '../../../../store';
-import { NewSessionDialog } from '../../../session/components/NewSessionDialog';
-import { StartWorkflowDialog } from '../../../session/components/StartWorkflowDialog';
 import { pickNextWorkflowStep } from '../../../../features/workflows/components/WorkflowNextStepCta';
 import {
   workflowHasOpenQuestions,
@@ -87,7 +90,11 @@ import {
   formatCost,
   formatTokens,
 } from '../../../../features/session/agent-row-format';
-import { PROVIDER_CAPABILITIES, WORKFLOW_LIBRARY } from '@goodboy/core';
+import { PROVIDER_CAPABILITIES, WORKFLOW_LIBRARY, getModelProvider } from '@goodboy/core';
+import {
+  PROVIDER_BRAND,
+  brandColor,
+} from '../../../../features/providers/components/provider-brand';
 import {
   AGENT_KIND_DEFAULTS,
   AGENT_KIND_META,
@@ -105,14 +112,15 @@ import {
 } from '../../../../features/session/components/AgentMetricsBlock';
 import { formatError } from '../../../../shared/lib/errors';
 import { useThemeStore } from '../../../../shared/lib/theme';
-import { WorkspaceSelect } from '../WorkspaceSelect';
+import { WorkspaceHeader } from '../WorkspaceHeader';
 import { WorkspaceLinkDialog } from '../WorkspaceLinkDialog';
 import { SessionActivityBar } from '../SessionActivityBar';
 import { SessionDetailPanel, SessionMetaFooter } from '../SessionDetailPanel';
 import { formatRelativeDuration } from '../../../../shared/utils/relativeDate';
 import { useNow } from '../../../../shared/hooks/useNow';
+import { openUrl } from '../../../../shared/lib/editor';
 
-interface WorkspacesSidebarProps {
+type WorkspacesSidebarProps = {
   onOpenSettings: () => void;
   onOpenPalette: (initialQuery?: string) => void;
   onOpenWorkflows: () => void;
@@ -122,12 +130,12 @@ interface WorkspacesSidebarProps {
   onOpenBudget: () => void;
   collapsed?: boolean;
   onToggleCollapse: () => void;
-}
+};
 
 const FOOTER_ICON_BTN =
   'flex items-center justify-center rounded p-1.5 text-muted-foreground transition-colors hover:text-foreground hover:bg-muted/50' as const;
 
-export function WorkspacesSidebar({
+export const WorkspacesSidebar = ({
   onOpenSettings,
   onOpenPalette,
   onOpenWorkflows,
@@ -137,11 +145,9 @@ export function WorkspacesSidebar({
   onOpenBudget,
   collapsed = false,
   onToggleCollapse,
-}: WorkspacesSidebarProps) {
+}: WorkspacesSidebarProps) => {
   const currentWorkspace = useCurrentWorkspace();
   const sessions = useSessions();
-  // Linear Studio is gated on the workspace having a connected Linear
-  // integration; defensive `?.` because tests mock a shallow store.
   const hasLinear = useAppStore((s) =>
     (s.workspaceIntegrations?.[currentWorkspace?.id ?? ('' as WorkspaceId)] ?? []).some(
       (i) => i.provider === 'linear',
@@ -156,51 +162,22 @@ export function WorkspacesSidebar({
     [setCurrentSession],
   );
   const [addWorkspaceOpen, setAddWorkspaceOpen] = useState(false);
-  const [newSessionOpen, setNewSessionOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
 
   const theme = useThemeStore((s) => s.theme);
   const toggleTheme = useThemeStore((s) => s.toggleTheme);
 
-  // `sessions` from the store is now archive-free by construction. Archived
-  // sessions live in `archivedSessions[workspaceId]`, loaded lazily when the
-  // Archived tab opens (see SessionActivityBar's onArchivedOpen).
   const activeSessions = sessions;
   const archivedSessions = useAppStore((s) =>
     currentWorkspace ? (s.archivedSessions[currentWorkspace.id] ?? EMPTY_ARRAY) : EMPTY_ARRAY,
   ) as ReadonlyArray<Session>;
   const loadArchivedSessions = useAppStore((s) => s.loadArchivedSessions);
-  const archiveTaskAction = useAppStore((s) => s.archiveTask);
-  const unarchiveTaskAction = useAppStore((s) => s.unarchiveTask);
-  const archive = useCallback(
-    (id: SessionId) => {
-      void archiveTaskAction(id);
-    },
-    [archiveTaskAction],
-  );
-  const unarchive = useCallback(
-    (id: SessionId) => {
-      void unarchiveTaskAction(id);
-    },
-    [unarchiveTaskAction],
-  );
   const onArchivedTabOpen = useCallback(() => {
-    if (!currentWorkspace) return;
+    if (!currentWorkspace) {
+      return;
+    }
     void loadArchivedSessions(currentWorkspace.id);
   }, [currentWorkspace, loadArchivedSessions]);
-  // currentSession may live in either pool, useCurrentSession looks up both
-  //, so the dialog's `archived` flag needs to read from the session itself.
-  const isCurrentArchived = !!currentSession?.archivedAt;
-
-  const [sessionSettingsOpen, setSessionSettingsOpen] = useState(false);
-
-  useEffect(() => {
-    const handler = () => {
-      if (!collapsed && currentWorkspace) setNewSessionOpen(true);
-    };
-    window.addEventListener('goodboy:new-session', handler);
-    return () => window.removeEventListener('goodboy:new-session', handler);
-  }, [collapsed, currentWorkspace]);
 
   if (collapsed) {
     return <CollapsedSidebarRail onExpand={onToggleCollapse} />;
@@ -209,7 +186,7 @@ export function WorkspacesSidebar({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="shrink-0">
-        <WorkspaceSelect onAddWorkspace={() => setAddWorkspaceOpen(true)} />
+        <WorkspaceHeader />
       </div>
 
       <Divider />
@@ -220,30 +197,29 @@ export function WorkspacesSidebar({
             const totalSessions = activeSessions.length + archivedSessions.length;
             const hasAnySession = totalSessions > 0;
             return (
-              <div className="mx-3 my-3 flex min-h-0 flex-1 overflow-hidden">
-                {/* Sessions rail, always visible while a workspace is current.
-                    Earlier builds collapsed it when totalSessions <= 1, which
-                    moved the "new session" affordance into the detail header.
-                    That morphing made it hard to teach; now the rail is the
-                    single home for session navigation and creation. */}
-                <div className="w-28 shrink-0 overflow-hidden">
+              <div className="mx-2 my-3 flex min-h-0 flex-1 overflow-hidden">
+                <div className="w-2/5 min-w-28 max-w-44 shrink-0 overflow-hidden">
                   <SessionActivityBar
                     workspaceId={currentWorkspace.id}
                     sessions={activeSessions}
                     archivedSessions={archivedSessions}
                     currentSessionId={currentSession?.id ?? null}
                     onSelectSession={onSelectSession}
-                    onNewSession={() => setNewSessionOpen(true)}
+                    onNewSession={() =>
+                      window.dispatchEvent(new CustomEvent('goodboy:new-session'))
+                    }
                     onArchivedTabOpen={onArchivedTabOpen}
                   />
                 </div>
                 <Divider orientation="vertical" className="mx-1.5" />
-                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                   {currentSession ? (
                     <>
                       <SessionDetailPanel
                         session={currentSession}
-                        onOpenSessionSettings={() => setSessionSettingsOpen(true)}
+                        onOpenSessionSettings={() =>
+                          window.dispatchEvent(new CustomEvent('goodboy:open-session-settings'))
+                        }
                       />
                       <Divider />
                       <ScrollArea className="min-h-0 flex-1">
@@ -252,9 +228,6 @@ export function WorkspacesSidebar({
                       <SessionMetaFooter session={currentSession} />
                     </>
                   ) : (
-                    /* No detail panel content when no session is selected: the
-                       sessions rail on the left already offers selection and
-                       creation, and the chat area renders the primary hero. */
                     <SidebarDetailHint hasAnySession={hasAnySession} />
                   )}
                 </div>
@@ -268,8 +241,6 @@ export function WorkspacesSidebar({
 
       <Divider />
 
-      {/* quick actions, jump straight into the palette pre-scoped to a
-          source. Discovery aid for the prefix grammar (plan §A.2/§A.3). */}
       {currentWorkspace ? (
         <QuickActionsRow
           onOpenPalette={onOpenPalette}
@@ -336,39 +307,15 @@ export function WorkspacesSidebar({
         </div>
       </div>
 
-      {/* Mount these heavy dialogs only when open. Otherwise their inner
-          selectors (GuideDialog walks a few maps) re-evaluate on every store
-          update for a panel the user almost never has open. */}
       {addWorkspaceOpen ? (
         <WorkspaceLinkDialog open onClose={() => setAddWorkspaceOpen(false)} />
       ) : null}
       {guideOpen ? <GuideDialog open onClose={() => setGuideOpen(false)} /> : null}
-      {currentWorkspace && newSessionOpen ? (
-        <NewSessionDialog
-          open
-          onClose={() => setNewSessionOpen(false)}
-          workspaceId={currentWorkspace.id}
-          onOpenSettings={onOpenSettings}
-        />
-      ) : null}
-      {currentSession && sessionSettingsOpen ? (
-        <SessionSettingsDialog
-          sessionId={currentSession.id as SessionId}
-          open
-          onClose={() => setSessionSettingsOpen(false)}
-          archived={isCurrentArchived}
-          onArchive={() => archive(currentSession.id as SessionId)}
-          onUnarchive={() => unarchive(currentSession.id as SessionId)}
-        />
-      ) : null}
     </div>
   );
-}
+};
 
 function CollapsedSidebarRail({ onExpand }: { onExpand: () => void }) {
-  // Logo pinned top, expand control pinned bottom, the expand button holds
-  // the same bottom slot it occupies in the expanded sidebar's footer, so it
-  // doesn't jump when the rail toggles.
   return (
     <div className="flex h-full w-full flex-col items-center justify-between py-3">
       <DogMascot size={18} className="shrink-0 text-foreground" />
@@ -414,8 +361,7 @@ function QuickActionsRow({
           onClick={() => onOpenPalette('/')}
         />
       ) : null}
-      {/* Single entry point to the global Workflow Studio. Scripts is reachable
-          from the composer ($ prefix) and the palette, so it's dropped here. */}
+
       <QuickAction
         icon={<Layers size={12} className="text-primary" aria-hidden />}
         label="Workflows"
@@ -483,7 +429,9 @@ function QuickAction({
 
 function workflowKindName(workflow: Workflow): string {
   const needle = workflow.name.trim().toLowerCase();
-  if (!needle) return 'custom';
+  if (!needle) {
+    return 'custom';
+  }
   const match = WORKFLOW_LIBRARY.find((entry) => entry.name.toLowerCase() === needle);
   return match?.name.toLowerCase() ?? 'custom';
 }
@@ -531,24 +479,6 @@ function WorkflowKillButton({ onConfirm }: { onConfirm: () => void }) {
   );
 }
 
-/**
- * Inline follow-up CTA rendered directly above the generic 'Create agent'
- * trigger when the session has an active plan ready to execute. The pitch is:
- * before the user picks any role from the spawn menu, the plan already
- * implies the answer, so offer it one click away.
- *
- * Visibility guards:
- *   - latest plan status is 'active' (a 'consumed' plan already has an
- *     implementer attached; no need to suggest again)
- *   - no open questions on the session (the user owes the agent an answer
- *     first; a spawn CTA on top would be noise)
- *   - if any pending workflow step will consume the plan itself (a
- *     plan-consuming kind: implementer/debugger/generic), defer to the
- *     workflow, suggesting a free-spawn on top would be noise
- *
- * Click goes through the store's runPlan, which (since the runPlan fix in
- * this branch) seeds an implementer agent with the plan body as kickoff.
- */
 function PlanReadySuggestion({ task }: { task: Session }) {
   const plans = useSessionPlans(task.id);
   const openQuestions = useSessionOpenQuestions(task.id);
@@ -562,25 +492,27 @@ function PlanReadySuggestion({ task }: { task: Session }) {
   const [spawning, setSpawning] = useState(false);
 
   const latest = plans[plans.length - 1];
-  if (!latest || latest.status !== 'active') return null;
+  if (!latest || latest.status !== 'active') {
+    return null;
+  }
 
-  // Per-workflow gate: find the workflow that owns the plan creator's step
-  // and block only if THAT workflow has open questions. Plans without a
-  // workflow context (ad-hoc creator) fall back to the orphan-or-any check.
   const creator = phaseRuns.find((r) => r.id === latest.agentId);
   const creatorWorkflow = creator?.stepId
     ? (phaseTemplates.find((t) => t.steps.some((s) => s.id === creator.stepId)) ?? null)
     : null;
   if (creatorWorkflow) {
-    if (workflowHasOpenQuestions(openQuestions, creatorWorkflow.id)) return null;
+    if (workflowHasOpenQuestions(openQuestions, creatorWorkflow.id)) {
+      return null;
+    }
   } else if (openQuestions.some((q) => q.status === 'open')) {
-    // No workflow context, keep legacy session-wide block (safe default).
     return null;
   }
 
   const liveStepIds = new Set<StepId>();
   for (const run of task.workflowRuns) {
-    if (run.discardedAt) continue;
+    if (run.discardedAt) {
+      continue;
+    }
     phaseTemplates
       .find((t) => t.id === run.workflowId)
       ?.steps.forEach((s) => liveStepIds.add(s.id));
@@ -592,10 +524,14 @@ function PlanReadySuggestion({ task }: { task: Session }) {
       liveStepIds.has(a.stepId) &&
       kindConsumesPlan((a.kind as AgentKind | undefined) ?? inferAgentKindFromName(a.name)),
   );
-  if (hasPendingConsumer) return null;
+  if (hasPendingConsumer) {
+    return null;
+  }
 
   const onSpawn = async () => {
-    if (spawning) return;
+    if (spawning) {
+      return;
+    }
     setSpawning(true);
     try {
       await runPlan(task.id, latest.id);
@@ -697,9 +633,9 @@ function NoWorkspaceEmpty({ onAddWorkspace }: { onAddWorkspace: () => void }) {
   );
 }
 
-interface AgentsSectionProps {
+type AgentsSectionProps = {
   task: Session;
-}
+};
 
 function AgentsSection({ task }: AgentsSectionProps) {
   const isTaskActive = useAppStore((s) => s.currentSessionId === task.id);
@@ -710,18 +646,18 @@ function AgentsSection({ task }: AgentsSectionProps) {
     (s) => s.sessionTelemetry[task.id] ?? (EMPTY_ARRAY as ReadonlyArray<TelemetryRecord>),
   );
   const messages = useAppStore((s) => s.messages[task.id] ?? EMPTY_ARRAY);
-  // Scope cross-agent maps to this session's runs. Subscribing to the raw
-  // store map (`s.agentRunHistory` etc.) re-renders this section every time
-  // any agent anywhere in the app updates, useShallow narrows the
-  // subscription to "did any of *my* runs' entries change".
   const agentRunHistory = useAppStore(
     useShallow((s) => {
       const out: Record<string, ReadonlyArray<ProviderRunId>> = {};
       const runs = s.sessionPhaseRuns[task.id];
-      if (!runs) return out;
+      if (!runs) {
+        return out;
+      }
       for (const run of runs) {
         const history = s.agentRunHistory[run.id];
-        if (history) out[run.id] = history;
+        if (history) {
+          out[run.id] = history;
+        }
       }
       return out;
     }),
@@ -730,10 +666,14 @@ function AgentsSection({ task }: AgentsSectionProps) {
     useShallow((s) => {
       const out: Record<string, AgentKind> = {};
       const runs = s.sessionPhaseRuns[task.id];
-      if (!runs) return out;
+      if (!runs) {
+        return out;
+      }
       for (const run of runs) {
         const kind = s.agentKindOverride[run.id];
-        if (kind) out[run.id] = kind;
+        if (kind) {
+          out[run.id] = kind;
+        }
       }
       return out;
     }),
@@ -742,16 +682,51 @@ function AgentsSection({ task }: AgentsSectionProps) {
     useShallow((s) => {
       const out: Record<string, string> = {};
       const runs = s.sessionPhaseRuns[task.id];
-      if (!runs) return out;
+      if (!runs) {
+        return out;
+      }
       for (const run of runs) {
         const model = s.agentModelOverride[run.id];
-        if (model) out[run.id] = model;
+        if (model) {
+          out[run.id] = model;
+        }
       }
       return out;
     }),
   );
   const selectedAgentId = useAppStore((s) => s.selectedAgentId[task.id] ?? null);
+  const prNumber = useAppStore((s) => s.sessionGithub[task.id]?.pr?.number ?? null);
+  const resolvedThreadIds = useAppStore(
+    useShallow(
+      (s) =>
+        new Set(
+          (s.sessionGithub[task.id]?.detail?.comments ?? [])
+            .filter((c) => c.resolved === true && c.threadId != null)
+            .map((c) => c.threadId as string),
+        ),
+    ),
+  );
+  const pendingThreadIds = useAppStore(
+    useShallow((s) => new Set((s.sessionPendingResolutions[task.id] ?? []).map((r) => r.threadId))),
+  );
+  const resolverState = useAppStore(
+    useShallow((s) => {
+      const out: Record<string, 'awaiting' | 'committed' | 'wontfix'> = {};
+      const runs = s.sessionPhaseRuns[task.id];
+      if (!runs) {
+        return out;
+      }
+      for (const run of runs) {
+        const st = s.resolverState[run.id];
+        if (st) {
+          out[run.id] = st;
+        }
+      }
+      return out;
+    }),
+  );
   const selectAgent = useAppStore((s) => s.selectAgent);
+  const activateNextResolver = useAppStore((s) => s.activateNextResolver);
   const spawnAgent = useAppStore((s) => s.spawnAgent);
   const activateWorkflowAgent = useAppStore((s) => s.activateWorkflowAgent);
   const renameAgent = useAppStore((s) => s.renameAgent);
@@ -777,11 +752,18 @@ function AgentsSection({ task }: AgentsSectionProps) {
   const discardWorkflow = useAppStore((s) => s.discardWorkflow);
   const reorderSessionWorkflows = useAppStore((s) => s.reorderSessionWorkflows);
   const setWorkflowRunAutoRun = useAppStore((s) => s.setWorkflowRunAutoRun);
+  const startWorkflowRun = useAppStore((s) => s.startWorkflowRun);
+  const workflowNameByRunId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const { run, workflow } of attachedRuns) {
+      map.set(run.id, workflowKindName(workflow));
+    }
+    return map;
+  }, [attachedRuns]);
   const openQuestions = useSessionOpenQuestions(task.id);
   const loading = useSessionLoading(task.id);
   const summarizerBusy = useAppStore((s) => s.summarizerStatus[task.id]?.status === 'running');
   const [spawnError, setSpawnError] = useState<string | null>(null);
-  const [startWorkflowOpen, setStartWorkflowOpen] = useState(false);
   const [editingId, setEditingId] = useState<AgentId | null>(null);
   const [workflowExpand, setWorkflowExpand] = useState<ReadonlyMap<string, boolean>>(new Map());
   const toggleWorkflowExpand = useCallback((id: string, isDiscarded: boolean) => {
@@ -791,6 +773,7 @@ function AgentsSection({ task }: AgentsSectionProps) {
       return next;
     });
   }, []);
+  const [resolveExpanded, setResolveExpanded] = useState(true);
   const [clusterExpand, setClusterExpand] = useState<ReadonlyMap<string, boolean>>(new Map());
   const toggleClusterExpand = useCallback((id: string) => {
     setClusterExpand((prev) => {
@@ -800,22 +783,13 @@ function AgentsSection({ task }: AgentsSectionProps) {
     });
   }, []);
 
-  useEffect(() => {
-    const handler = (e: Event) => {
-      const detail = (e as CustomEvent<{ sessionId?: string }>).detail;
-      if (!detail?.sessionId || detail.sessionId === task.id) {
-        setStartWorkflowOpen(true);
-      }
-    };
-    window.addEventListener('goodboy:open-workflow-picker', handler);
-    return () => window.removeEventListener('goodboy:open-workflow-picker', handler);
-  }, [task.id]);
-
   const sorted = useMemo(() => [...phaseRuns].sort((a, b) => a.ordinal - b.ordinal), [phaseRuns]);
   const agentsByRunId = useMemo(() => {
     const map = new Map<string, Agent[]>();
     for (const r of sorted) {
-      if (r.stepId == null || r.workflowRunId == null) continue;
+      if (r.stepId == null || r.workflowRunId == null) {
+        continue;
+      }
       const bucket = map.get(r.workflowRunId) ?? [];
       bucket.push(r);
       map.set(r.workflowRunId, bucket);
@@ -825,7 +799,9 @@ function AgentsSection({ task }: AgentsSectionProps) {
   const childrenByParentId = useMemo(() => {
     const map = new Map<string, Agent[]>();
     for (const r of sorted) {
-      if (r.parentAgentId == null) continue;
+      if (r.parentAgentId == null) {
+        continue;
+      }
       const bucket = map.get(r.parentAgentId) ?? [];
       bucket.push(r);
       map.set(r.parentAgentId, bucket);
@@ -879,9 +855,13 @@ function AgentsSection({ task }: AgentsSectionProps) {
     async (runId: WorkflowRunId, direction: 'up' | 'down') => {
       const ids = [...task.workflowRuns].sort((a, b) => a.ordinal - b.ordinal).map((r) => r.id);
       const idx = ids.indexOf(runId);
-      if (idx === -1) return;
+      if (idx === -1) {
+        return;
+      }
       const swap = direction === 'up' ? idx - 1 : idx + 1;
-      if (swap < 0 || swap >= ids.length) return;
+      if (swap < 0 || swap >= ids.length) {
+        return;
+      }
       [ids[idx], ids[swap]] = [ids[swap]!, ids[idx]!];
       try {
         await reorderSessionWorkflows(task.id, ids);
@@ -906,29 +886,44 @@ function AgentsSection({ task }: AgentsSectionProps) {
   const turnsByAgentId = useMemo(() => {
     const map = new Map<string, number>();
     for (const m of messages) {
-      if (m.role !== 'user') continue;
+      if (m.role !== 'user') {
+        continue;
+      }
       map.set(m.agentId, (map.get(m.agentId) ?? 0) + 1);
     }
     return map;
   }, [messages]);
 
-  // First user message per agent, kept stable so the chip's auto-label only
-  // ever derives from turn #1 even if later turns arrive.
   const firstUserTextByAgentId = useMemo(() => {
     const map = new Map<string, string>();
     for (const m of messages) {
-      if (m.role !== 'user') continue;
-      if (map.has(m.agentId)) continue;
+      if (m.role !== 'user') {
+        continue;
+      }
+      if (map.has(m.agentId)) {
+        continue;
+      }
       map.set(m.agentId, m.content);
     }
     return map;
   }, [messages]);
 
-  /**
-   * Cumulative telemetry per agent across every providerRun we recorded for
-   * that agent, needed so the cost/tokens row in the sidebar doesn't drop
-   * earlier providers' usage when the user swaps provider mid-session.
-   */
+  const resolverAgents = useMemo(
+    () =>
+      sorted.filter(
+        (r) =>
+          r.parentAgentId == null &&
+          r.stepId == null &&
+          resolveAgentKind(
+            r.name,
+            firstUserTextByAgentId.get(r.id) ?? null,
+            agentKindOverride[r.id] ?? null,
+          ) === 'resolver',
+      ),
+    [sorted, firstUserTextByAgentId, agentKindOverride],
+  );
+  const resolverIds = useMemo(() => new Set(resolverAgents.map((r) => r.id)), [resolverAgents]);
+
   const aggregatesByAgentId = useMemo(() => {
     const map = new Map<
       string,
@@ -936,7 +931,9 @@ function AgentsSection({ task }: AgentsSectionProps) {
     >();
     const telemetryByRun = new Map<string, TelemetryRecord>();
     for (const rec of telemetry) {
-      if (rec.kind !== 'turn') continue;
+      if (rec.kind !== 'turn') {
+        continue;
+      }
       const existing = telemetryByRun.get(rec.runId);
       if (!existing || existing.recordedAt < rec.recordedAt) {
         telemetryByRun.set(rec.runId, rec);
@@ -950,7 +947,9 @@ function AgentsSection({ task }: AgentsSectionProps) {
       let turns = 0;
       for (const rid of runIds) {
         const rec = telemetryByRun.get(rid);
-        if (!rec) continue;
+        if (!rec) {
+          continue;
+        }
         inputTokens += rec.inputTokens;
         outputTokens += rec.outputTokens;
         estimatedCostUsd += rec.estimatedCostUsd;
@@ -960,21 +959,29 @@ function AgentsSection({ task }: AgentsSectionProps) {
     }
     const childIds = new Map<string, string[]>();
     for (const run of phaseRuns) {
-      if (run.parentAgentId == null) continue;
+      if (run.parentAgentId == null) {
+        continue;
+      }
       const bucket = childIds.get(run.parentAgentId) ?? [];
       bucket.push(run.id);
       childIds.set(run.parentAgentId, bucket);
     }
     const rolled = new Set<string>();
     const rollup = (id: string) => {
-      if (rolled.has(id)) return;
+      if (rolled.has(id)) {
+        return;
+      }
       rolled.add(id);
       const self = map.get(id);
-      if (!self) return;
+      if (!self) {
+        return;
+      }
       for (const cid of childIds.get(id) ?? []) {
         rollup(cid);
         const child = map.get(cid);
-        if (!child) continue;
+        if (!child) {
+          continue;
+        }
         self.inputTokens += child.inputTokens;
         self.outputTokens += child.outputTokens;
         self.estimatedCostUsd += child.estimatedCostUsd;
@@ -985,18 +992,15 @@ function AgentsSection({ task }: AgentsSectionProps) {
     return map;
   }, [telemetry, phaseRuns, agentRunHistory]);
 
-  /**
-   * Most recent turn telemetry per agent, walks agentRunHistory newest-first so
-   * the context bar always shows the latest prompt size, even if Session.runId
-   * lags behind (e.g. the DB row wasn't flushed before telemetry arrived).
-   */
   const latestTelemetryByAgentId = useMemo(
     () => computeLatestTelemetryByAgentId(phaseRuns, agentRunHistory, telemetryByRunId),
     [telemetryByRunId, phaseRuns, agentRunHistory],
   );
 
   const onPickAgent = (sid: AgentId) => {
-    if (sid === selectedAgentId) return;
+    if (sid === selectedAgentId) {
+      return;
+    }
     void selectAgent(task.id, sid);
   };
 
@@ -1060,7 +1064,7 @@ function AgentsSection({ task }: AgentsSectionProps) {
           onRenameCancel={() => setEditingId(null)}
           onDelete={() => void onDeleteAgent(run.id)}
         />
-        {scoutChildren.length > 0 ? (
+        {scoutChildren.length > 0 && (
           <li>
             <ScoutSubtree
               containerId={run.id}
@@ -1073,7 +1077,7 @@ function AgentsSection({ task }: AgentsSectionProps) {
               onSelect={onPickAgent}
             />
           </li>
-        ) : null}
+        )}
       </Fragment>
     );
   };
@@ -1094,6 +1098,11 @@ function AgentsSection({ task }: AgentsSectionProps) {
     const total = workflow.steps.length;
     const done = wfAgents.filter((a) => a.status === 'completed' || a.status === 'skipped').length;
     const isCompleted = !isDiscarded && total > 0 && done >= total;
+    const isQueuedManual = !isDiscarded && run.triggerMode === 'manual';
+    const isQueuedAfter = !isDiscarded && run.triggerMode === 'after_run';
+    const predecessorName = run.chainAfterId
+      ? (workflowNameByRunId.get(run.chainAfterId) ?? 'previous')
+      : 'previous';
     return (
       <div key={run.id} className={cn('flex flex-col', isDiscarded && 'opacity-70')}>
         <div className="flex items-center gap-0.5">
@@ -1121,14 +1130,36 @@ function AgentsSection({ task }: AgentsSectionProps) {
               <span className="inline-flex shrink-0 items-center gap-1 rounded bg-success/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-success">
                 <Check size={10} aria-hidden /> completed
               </span>
+            ) : isQueuedManual ? (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                <Pause size={10} aria-hidden /> queued (manual)
+              </span>
+            ) : isQueuedAfter ? (
+              <span
+                className="inline-flex max-w-[10rem] shrink-0 items-center gap-1 truncate rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground"
+                title={`after ${predecessorName}`}
+              >
+                <Link2 size={10} aria-hidden /> after {predecessorName}
+              </span>
             ) : total > 0 ? (
               <span className="shrink-0 font-mono text-[10px] text-muted-foreground/50">
                 {done}/{total}
               </span>
             ) : null}
           </button>
-          {!isDiscarded && !isCompleted ? (
+          {!isDiscarded && !isCompleted && (
             <div className="flex shrink-0 items-center">
+              {isQueuedManual ? (
+                <button
+                  type="button"
+                  onClick={() => void startWorkflowRun(task.id, run.id)}
+                  title="start this workflow now"
+                  aria-label="start workflow now"
+                  className="rounded p-0.5 text-success transition-colors hover:bg-success/15"
+                >
+                  <Play size={11} aria-hidden />
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={() => void setWorkflowRunAutoRun(task.id, run.id, !run.autoRun)}
@@ -1144,7 +1175,7 @@ function AgentsSection({ task }: AgentsSectionProps) {
               >
                 {run.autoRun ? <Zap size={11} aria-hidden /> : <ZapOff size={11} aria-hidden />}
               </button>
-              {attachedRuns.length > 1 ? (
+              {attachedRuns.length > 1 && (
                 <>
                   <button
                     type="button"
@@ -1167,18 +1198,23 @@ function AgentsSection({ task }: AgentsSectionProps) {
                     <ChevronDown size={11} aria-hidden />
                   </button>
                 </>
-              ) : null}
+              )}
               <WorkflowKillButton onConfirm={() => void onDiscardWorkflow(run.id)} />
             </div>
-          ) : null}
+          )}
         </div>
         {expanded ? (
           wfAgents.length > 0 ? (
-            <div className="flex flex-col gap-1 pb-1 pl-5">
+            <div className="flex flex-col gap-1 pb-1 pl-3">
               {wfAgents.map((run, index) => {
                 const isActionable = run.stepId === actionableStepId && run.status === 'pending';
                 const kind = agentKindOverride[run.id] ?? inferAgentKindFromName(run.name);
+                const stepModel =
+                  run.stepId != null
+                    ? workflow.steps.find((s) => s.id === run.stepId)?.modelOverride
+                    : undefined;
                 const resolvedModel =
+                  stepModel ??
                   agentModelOverride[run.id] ??
                   run.modelOverride ??
                   AGENT_KIND_DEFAULTS[kind].model;
@@ -1194,6 +1230,7 @@ function AgentsSection({ task }: AgentsSectionProps) {
                       isActionable={isActionable}
                       blockReason={isActionable ? wfBlockReason : null}
                       isSelected={run.id === selectedAgentId}
+                      isTaskActive={isTaskActive}
                       isEditing={editingId === run.id}
                       telemetry={latestTelemetryByAgentId.get(run.id) ?? null}
                       aggregate={aggregatesByAgentId.get(run.id) ?? null}
@@ -1230,8 +1267,11 @@ function AgentsSection({ task }: AgentsSectionProps) {
                           ) : (
                             <ChevronRight size={10} aria-hidden className="shrink-0" />
                           )}
-                          clusters {clusterChildren.filter((c) => c.status === 'completed').length}/
-                          {clusterChildren.length}
+                          <span className="min-w-0 truncate">
+                            clusters{' '}
+                            {clusterChildren.filter((c) => c.status === 'completed').length}/
+                            {clusterChildren.length}
+                          </span>
                         </button>
                         {clustersExpanded
                           ? clusterChildren.map((child, ci) => (
@@ -1253,7 +1293,7 @@ function AgentsSection({ task }: AgentsSectionProps) {
               })}
             </div>
           ) : (
-            <p className="pb-1 pl-5 text-2xs text-muted-foreground/60">
+            <p className="pb-1 pl-3 text-2xs text-muted-foreground/60">
               no agents yet for this workflow.
             </p>
           )
@@ -1263,32 +1303,18 @@ function AgentsSection({ task }: AgentsSectionProps) {
   };
 
   return (
-    <section className="mt-2 flex flex-col px-3 pb-3">
+    <section className="mt-2 flex flex-col px-2 pb-3">
       <SectionHeader
         className="pb-1.5"
         icon={<Layers size={11} aria-hidden className="text-primary" />}
         label="Workflow"
       />
       {!hasAnyWorkflow ? (
-        <button
-          type="button"
-          onClick={() => setStartWorkflowOpen(true)}
-          className="flex w-full items-center gap-2 rounded border border-dashed border-border-soft px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:border-border hover:bg-muted/50 hover:text-foreground"
-        >
-          <Plus size={13} aria-hidden />
-          Start a workflow
-        </button>
+        <WorkflowStartButton sessionId={task.id} variant="empty" />
       ) : (
         <>
           <div className="flex flex-col gap-0.5">{attachedRuns.map(renderWorkflowRow)}</div>
-          <button
-            type="button"
-            onClick={() => setStartWorkflowOpen(true)}
-            className="mt-1.5 flex w-full items-center gap-2 rounded border border-dashed border-border-soft px-2 py-1.5 text-left text-2xs text-muted-foreground transition-colors hover:border-border hover:bg-muted/50 hover:text-foreground"
-          >
-            <Plus size={11} aria-hidden />
-            Attach another workflow
-          </button>
+          <WorkflowStartButton sessionId={task.id} variant="attach" />
         </>
       )}
 
@@ -1298,8 +1324,10 @@ function AgentsSection({ task }: AgentsSectionProps) {
         label="Agents"
       />
       {hasAnyWorkflow ? (
-        adHocAgents.length > 0 ? (
-          <ul className="flex flex-col gap-1 pl-2">{adHocAgents.map(renderAdHocRow)}</ul>
+        adHocAgents.some((r) => !resolverIds.has(r.id)) ? (
+          <ul className="flex flex-col gap-1 pl-2">
+            {adHocAgents.filter((r) => !resolverIds.has(r.id)).map(renderAdHocRow)}
+          </ul>
         ) : null
       ) : sorted.length === 0 ? (
         loading.agents ? (
@@ -1311,38 +1339,59 @@ function AgentsSection({ task }: AgentsSectionProps) {
               </li>
             ))}
           </ul>
-        ) : (
+        ) : resolverAgents.length === 0 ? (
           <p className="px-2 py-2 text-xs text-muted-foreground/70">
             No agents yet. Spawn one below.
           </p>
-        )
+        ) : null
       ) : (
-        <ul className="flex flex-col gap-1 pl-2">{sorted.map(renderAdHocRow)}</ul>
+        <ul className="flex flex-col gap-1 pl-2">
+          {sorted.filter((r) => !resolverIds.has(r.id)).map(renderAdHocRow)}
+        </ul>
       )}
       <div className="flex flex-col gap-1 pl-2">
         <PlanReadySuggestion task={task} />
         <SpawnAgentControl sessionId={task.id} />
       </div>
       {spawnError ? <p className="mt-1 px-2 text-2xs text-danger">{spawnError}</p> : null}
-      <StartWorkflowDialog
-        open={startWorkflowOpen}
-        onClose={() => setStartWorkflowOpen(false)}
-        session={task}
-      />
+
+      {resolverAgents.length > 0 && (
+        <>
+          <SectionHeader
+            className="mt-6 pb-1.5"
+            icon={<CheckCheck size={11} aria-hidden className="text-lime-500" />}
+            label="Resolve"
+          />
+          <ResolveCluster
+            agents={resolverAgents}
+            sessionId={task.id}
+            isTaskActive={isTaskActive}
+            prNumber={prNumber}
+            resolvedThreadIds={resolvedThreadIds}
+            pendingThreadIds={pendingThreadIds}
+            resolverState={resolverState}
+            selectedAgentId={selectedAgentId}
+            expanded={resolveExpanded}
+            onToggle={() => setResolveExpanded((v) => !v)}
+            onSelect={onPickAgent}
+            onForceNext={() => void activateNextResolver(task.id)}
+          />
+        </>
+      )}
     </section>
   );
 }
 
-interface SpawnAgentControlProps {
+type SpawnAgentControlProps = {
   sessionId: SessionId;
-}
+};
 
-interface PopoverAnchor {
+type PopoverAnchor = {
   readonly left: number;
   readonly top: number | null;
   readonly bottom: number | null;
   readonly direction: 'up' | 'down';
-}
+};
 
 function SpawnAgentControl({ sessionId }: SpawnAgentControlProps) {
   const [open, setOpen] = useState(false);
@@ -1353,7 +1402,9 @@ function SpawnAgentControl({ sessionId }: SpawnAgentControlProps) {
 
   const computeAnchor = useCallback((): PopoverAnchor | null => {
     const rect = triggerRef.current?.getBoundingClientRect();
-    if (!rect) return null;
+    if (!rect) {
+      return null;
+    }
     const spaceAbove = rect.top;
     const spaceBelow = window.innerHeight - rect.bottom;
     const direction: 'up' | 'down' = spaceBelow > spaceAbove ? 'down' : 'up';
@@ -1365,17 +1416,26 @@ function SpawnAgentControl({ sessionId }: SpawnAgentControlProps) {
   }, []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      return;
+    }
     const onDocClick = (e: MouseEvent) => {
       const target = e.target as Node;
-      if (triggerRef.current?.contains(target)) return;
-      if (menuRef.current?.contains(target)) return;
+      if (triggerRef.current?.contains(target)) {
+        return;
+      }
+      if (menuRef.current?.contains(target)) {
+        return;
+      }
       setOpen(false);
     };
     const onReanchor = () => {
       const next = computeAnchor();
-      if (next) setAnchor(next);
-      else setOpen(false);
+      if (next) {
+        setAnchor(next);
+      } else {
+        setOpen(false);
+      }
     };
     window.addEventListener('mousedown', onDocClick);
     window.addEventListener('resize', onReanchor);
@@ -1390,7 +1450,9 @@ function SpawnAgentControl({ sessionId }: SpawnAgentControlProps) {
   const onToggle = () => {
     if (!open) {
       const next = computeAnchor();
-      if (next) setAnchor(next);
+      if (next) {
+        setAnchor(next);
+      }
     }
     setOpen((v) => !v);
   };
@@ -1458,14 +1520,14 @@ function SpawnAgentControl({ sessionId }: SpawnAgentControlProps) {
   );
 }
 
-interface ClusterChildRowProps {
+type ClusterChildRowProps = {
   readonly child: Agent;
   readonly index: number;
   readonly total: number;
   readonly costUsd: number;
   readonly isSelected: boolean;
   readonly onSelect: () => void;
-}
+};
 
 function ClusterChildRow({
   child,
@@ -1503,19 +1565,19 @@ function ClusterChildRow({
       </span>
       {icon}
       <span className="min-w-0 flex-1 truncate text-left">{child.name}</span>
-      {costUsd > 0 ? (
+      {costUsd > 0 && (
         <span
           className="shrink-0 tabular-nums text-muted-foreground/60"
           title={`$${costUsd.toFixed(4)}`}
         >
           ${costUsd.toFixed(2)}
         </span>
-      ) : null}
+      )}
     </button>
   );
 }
 
-interface ScoutSubtreeProps {
+type ScoutSubtreeProps = {
   readonly containerId: AgentId;
   readonly depth: number;
   readonly childrenByParentId: ReadonlyMap<string, Agent[]>;
@@ -1524,7 +1586,7 @@ interface ScoutSubtreeProps {
   readonly expandState: ReadonlyMap<string, boolean>;
   readonly onToggle: (id: string) => void;
   readonly onSelect: (id: AgentId) => void;
-}
+};
 
 function ScoutSubtree({
   containerId,
@@ -1537,7 +1599,9 @@ function ScoutSubtree({
   onSelect,
 }: ScoutSubtreeProps) {
   const children = childrenByParentId.get(containerId) ?? EMPTY_ARRAY;
-  if (children.length === 0 || depth > 4) return null;
+  if (children.length === 0 || depth > 4) {
+    return null;
+  }
   const expanded = expandState.get(containerId) ?? false;
   const doneCount = children.filter(
     (c) => c.status === 'completed' || c.status === 'skipped',
@@ -1586,9 +1650,266 @@ function ScoutSubtree({
   );
 }
 
+type ResolverState = 'awaiting' | 'committed' | 'wontfix';
+type ResolverStatus =
+  | 'running'
+  | 'failed'
+  | 'pending'
+  | 'resolved'
+  | 'committed'
+  | 'wontfix'
+  | 'awaiting'
+  | 'done';
+
+function resolverStatus(
+  agent: Agent,
+  resolvedThreadIds: ReadonlySet<string>,
+  pendingThreadIds: ReadonlySet<string>,
+  state: ResolverState | undefined,
+): ResolverStatus {
+  if (agent.status === 'running') {
+    return 'running';
+  }
+  if (agent.status === 'failed') {
+    return 'failed';
+  }
+  if (agent.status === 'pending') {
+    return 'pending';
+  }
+  const tid = agent.sourceThreadId;
+  if (tid != null && resolvedThreadIds.has(tid)) {
+    return 'resolved';
+  }
+  if (state === 'committed' || (tid != null && pendingThreadIds.has(tid))) {
+    return 'committed';
+  }
+  if (state === 'wontfix') {
+    return 'wontfix';
+  }
+  if (state === 'awaiting') {
+    return 'awaiting';
+  }
+  return 'done';
+}
+
+type ResolveClusterProps = {
+  readonly agents: ReadonlyArray<Agent>;
+  readonly sessionId: SessionId;
+  readonly isTaskActive: boolean;
+  readonly prNumber: number | null;
+  readonly resolvedThreadIds: ReadonlySet<string>;
+  readonly pendingThreadIds: ReadonlySet<string>;
+  readonly resolverState: Readonly<Record<string, ResolverState>>;
+  readonly selectedAgentId: AgentId | null;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+  readonly onSelect: (id: AgentId) => void;
+  readonly onForceNext: () => void;
+};
+
+function ResolveCluster({
+  agents,
+  sessionId,
+  isTaskActive,
+  prNumber,
+  resolvedThreadIds,
+  pendingThreadIds,
+  resolverState,
+  selectedAgentId,
+  expanded,
+  onToggle,
+  onSelect,
+  onForceNext,
+}: ResolveClusterProps) {
+  const statusOf = (a: Agent): ResolverStatus =>
+    resolverStatus(a, resolvedThreadIds, pendingThreadIds, resolverState[a.id]);
+  const resolvedCount = agents.filter((a) => statusOf(a) === 'resolved').length;
+  const anyRunning = agents.some((a) => a.status === 'running');
+  const queuedCount = agents.filter((a) => a.status === 'pending').length;
+  const stalled = !anyRunning && queuedCount > 0;
+  const jump = (agent: Agent) => {
+    if (agent.sourceThreadId != null && prNumber != null) {
+      window.dispatchEvent(
+        new CustomEvent('goodboy:open-github-studio', {
+          detail: { sessionId, prNumber, threadId: agent.sourceThreadId },
+        }),
+      );
+    } else if (agent.sourceCommentUrl != null) {
+      void openUrl(agent.sourceCommentUrl);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-0.5 pl-2">
+      <div className="flex items-center gap-1 pr-1">
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={expanded}
+          aria-label={`${expanded ? 'collapse' : 'expand'} resolve cluster`}
+          className="flex min-w-0 flex-1 items-center gap-1 px-2 py-0.5 text-2xs uppercase tracking-wide text-lime-500/80 transition-colors hover:text-lime-500"
+        >
+          {expanded ? (
+            <ChevronDown size={10} aria-hidden className="shrink-0" />
+          ) : (
+            <ChevronRight size={10} aria-hidden className="shrink-0" />
+          )}
+          {resolvedCount}/{agents.length} resolved
+        </button>
+        {stalled ? (
+          <button
+            type="button"
+            onClick={onForceNext}
+            title="the current resolver has not committed or explained yet; run the next queued one anyway"
+            className="inline-flex shrink-0 items-center gap-1 rounded border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-[10px] font-medium text-warning transition-colors hover:bg-warning/20"
+          >
+            <Play size={9} aria-hidden />
+            Run next ({queuedCount})
+          </button>
+        ) : null}
+      </div>
+      {expanded
+        ? agents.map((agent, i) => (
+            <ResolveClusterRow
+              key={agent.id}
+              agent={agent}
+              index={i}
+              total={agents.length}
+              status={statusOf(agent)}
+              isSelected={agent.id === selectedAgentId}
+              isTaskActive={isTaskActive}
+              canJump={agent.sourceThreadId != null || agent.sourceCommentUrl != null}
+              onSelect={() => onSelect(agent.id)}
+              onJump={() => jump(agent)}
+            />
+          ))
+        : null}
+    </div>
+  );
+}
+
+type ResolveClusterRowProps = {
+  readonly agent: Agent;
+  readonly index: number;
+  readonly total: number;
+  readonly status: ResolverStatus;
+  readonly isSelected: boolean;
+  readonly isTaskActive: boolean;
+  readonly canJump: boolean;
+  readonly onSelect: () => void;
+  readonly onJump: () => void;
+};
+
+function ResolveClusterRow({
+  agent,
+  index,
+  total,
+  status,
+  isSelected,
+  isTaskActive,
+  canJump,
+  onSelect,
+  onJump,
+}: ResolveClusterRowProps) {
+  const hasUnread = agentHasUnread(agent, isSelected && isTaskActive);
+  const icon =
+    status === 'running' ? (
+      <Loader2 size={10} className="animate-spin text-info" aria-hidden />
+    ) : status === 'failed' ? (
+      <span className="size-1.5 rounded-full bg-danger" aria-hidden />
+    ) : status === 'pending' ? (
+      <Clock size={10} className="text-muted-foreground/60" aria-hidden />
+    ) : status === 'resolved' ? (
+      <CheckCheck size={10} className="text-success" aria-hidden />
+    ) : status === 'committed' ? (
+      <GitCommit size={10} className="text-warning" aria-hidden />
+    ) : status === 'wontfix' ? (
+      <Ban size={10} className="text-muted-foreground/70" aria-hidden />
+    ) : status === 'awaiting' ? (
+      <AlertTriangle size={10} className="text-warning" aria-hidden />
+    ) : (
+      <Check size={10} className="text-muted-foreground/70" aria-hidden />
+    );
+  const statusLabel =
+    status === 'resolved'
+      ? 'resolved on GitHub'
+      : status === 'committed'
+        ? 'committed locally, pending push'
+        : status === 'wontfix'
+          ? 'explained, pending resolve'
+          : status === 'awaiting'
+            ? 'needs you: no commit yet'
+            : status === 'running'
+              ? 'working'
+              : status === 'pending'
+                ? 'queued'
+                : status === 'failed'
+                  ? 'failed'
+                  : 'done locally';
+  return (
+    <div
+      className={cn(
+        'flex w-full items-center gap-2 rounded border px-2 py-1 text-2xs font-medium transition-colors',
+        isSelected
+          ? 'bg-elevated text-foreground border-border'
+          : 'text-foreground/70 hover:bg-muted/60',
+        status === 'running'
+          ? 'border-info/60'
+          : status === 'awaiting' || hasUnread
+            ? 'border-warning/70'
+            : 'border-transparent',
+      )}
+    >
+      <span className="tabular-nums text-muted-foreground/50">
+        {index + 1}/{total}
+      </span>
+      <span title={statusLabel}>{icon}</span>
+      <button
+        type="button"
+        onClick={onSelect}
+        className="min-w-0 flex-1 truncate text-left hover:text-foreground"
+      >
+        {agent.name}
+      </button>
+      {canJump ? (
+        <button
+          type="button"
+          onClick={onJump}
+          title="go to the review comment"
+          aria-label="go to the review comment"
+          className="shrink-0 rounded p-0.5 text-muted-foreground/60 transition-colors hover:bg-foreground/10 hover:text-foreground"
+        >
+          <MessageSquareReply size={11} aria-hidden />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function ProviderGlyph({
+  provider,
+  muted,
+}: {
+  readonly provider: string | null | undefined;
+  readonly muted?: boolean;
+}) {
+  if (!provider || !(provider in PROVIDER_BRAND)) {
+    return null;
+  }
+  const id = provider as ProviderId;
+  const Icon = PROVIDER_BRAND[id].icon;
+  return (
+    <Icon
+      size={11}
+      aria-hidden
+      className={cn('shrink-0', muted && 'opacity-40')}
+      style={{ color: brandColor(id) }}
+    />
+  );
+}
+
 type WorkflowBlockReason = 'questions' | 'summarizer';
 
-interface WorkflowStepRowProps {
+type WorkflowStepRowProps = {
   readonly run: Agent;
   readonly kind: AgentKind;
   readonly index: number;
@@ -1596,6 +1917,7 @@ interface WorkflowStepRowProps {
   readonly isActionable: boolean;
   readonly blockReason: WorkflowBlockReason | null;
   readonly isSelected: boolean;
+  readonly isTaskActive: boolean;
   readonly isEditing: boolean;
   readonly telemetry: TelemetryRecord | null;
   readonly aggregate: AgentAggregate | null;
@@ -1606,7 +1928,7 @@ interface WorkflowStepRowProps {
   readonly onRenameStart: () => void;
   readonly onRenameCommit: (name: string) => void;
   readonly onRenameCancel: () => void;
-}
+};
 
 function WorkflowStepRow({
   run,
@@ -1616,6 +1938,7 @@ function WorkflowStepRow({
   isActionable,
   blockReason,
   isSelected,
+  isTaskActive,
   isEditing,
   telemetry,
   aggregate,
@@ -1631,18 +1954,25 @@ function WorkflowStepRow({
   const isPendingFuture = run.status === 'pending' && !isActionable;
   const modelLabel = resolvedModel.split('-').slice(1, 3).join('-');
   const isStartable = isActionable && !isBlocked;
+  const stepCost = aggregate?.estimatedCostUsd ?? telemetry?.estimatedCostUsd ?? 0;
 
   const [draft, setDraft] = useState(run.name);
   const [pendingConfirm, setPendingConfirm] = useState(false);
   useEffect(() => {
-    if (isEditing) setDraft(run.name);
+    if (isEditing) {
+      setDraft(run.name);
+    }
   }, [isEditing, run.name]);
   useEffect(() => {
-    if (!isBlocked) setPendingConfirm(false);
+    if (!isBlocked) {
+      setPendingConfirm(false);
+    }
   }, [isBlocked]);
 
   const handleRowClick = () => {
-    if (isPendingFuture) return;
+    if (isPendingFuture) {
+      return;
+    }
     if (isStartable) {
       onStart();
     } else if (isActionable && isBlocked) {
@@ -1652,13 +1982,9 @@ function WorkflowStepRow({
     }
   };
 
-  const ROW_BASE =
-    'group flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-0 rounded border px-2.5 py-1.5 text-xs font-medium';
-  // Border telegraphs the live state. running wins over everything else
-  // (the conic-info sweep is the most attention-grabbing); the blocked
-  // step pulses warning to say "I'm waiting on you"; otherwise the
-  // base tone wins.
+  const ROW_BASE = 'group flex w-full flex-col rounded border px-2 py-1.5 text-xs font-medium';
   const isRunning = run.status === 'running';
+  const hasUnread = agentHasUnread(run, isSelected && isTaskActive);
   const containerClass = isRunning
     ? cn(
         `${ROW_BASE} border-info/60 transition-colors cursor-pointer`,
@@ -1668,14 +1994,16 @@ function WorkflowStepRow({
       ? `${ROW_BASE} border-primary/40 bg-primary/10 text-primary shadow-sm transition-colors hover:border-primary hover:bg-primary/20 cursor-pointer`
       : isActionable && isBlocked
         ? `${ROW_BASE} border-warning/70 bg-warning/10 text-foreground transition-colors hover:bg-warning/15 cursor-pointer`
-        : isPendingFuture
-          ? `${ROW_BASE} border-transparent text-muted-foreground/40`
-          : cn(
-              `${ROW_BASE} transition-colors cursor-pointer`,
-              isSelected
-                ? 'border-border bg-elevated text-foreground'
-                : 'border-border-soft/50 bg-muted/40 text-foreground/80 hover:border-border hover:bg-muted/60',
-            );
+        : hasUnread
+          ? `${ROW_BASE} border-warning/70 bg-muted/40 text-foreground/80 transition-colors hover:border-warning hover:bg-muted/60 cursor-pointer`
+          : isPendingFuture
+            ? `${ROW_BASE} border-transparent text-muted-foreground/40`
+            : cn(
+                `${ROW_BASE} transition-colors cursor-pointer`,
+                isSelected
+                  ? 'border-border bg-elevated text-foreground'
+                  : 'border-border-soft/50 bg-muted/40 text-foreground/80 hover:border-border hover:bg-muted/60',
+              );
 
   const renderStatusIcon = () => {
     if (isStartable) {
@@ -1695,11 +2023,6 @@ function WorkflowStepRow({
       return <AlertTriangle size={12} className="text-warning" aria-hidden />;
     }
     if (run.status === 'running') {
-      // Used to rely on the row's conic spin-border to signal running.
-      // That ring forced a 250×36px composite layer per running agent and
-      // showed up in WKWebView profiles as 200ms+ composite stalls on hover.
-      // Static border-info now carries the state; a tiny Loader2 spin keeps
-      // the motion cue without the gradient cost.
       return <Loader2 size={11} className="animate-spin text-info" aria-hidden />;
     }
     if (run.status === 'completed') {
@@ -1716,7 +2039,9 @@ function WorkflowStepRow({
   };
 
   const renderActionIndicator = () => {
-    if (run.status === 'running') return null;
+    if (run.status === 'running') {
+      return null;
+    }
     if (isActionable && isBlocked) {
       return <ArrowRight size={13} aria-hidden className="text-warning" />;
     }
@@ -1742,7 +2067,9 @@ function WorkflowStepRow({
         onClick={isEditing || isPendingFuture ? undefined : handleRowClick}
         onDoubleClick={isEditing || isPendingFuture ? undefined : onRenameStart}
         onKeyDown={(e) => {
-          if (isEditing) return;
+          if (isEditing) {
+            return;
+          }
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             handleRowClick();
@@ -1750,7 +2077,7 @@ function WorkflowStepRow({
         }}
         className={containerClass}
       >
-        <span className="flex min-w-0 items-center gap-1.5">
+        <div className="flex w-full items-center gap-1.5">
           <span
             aria-hidden
             className={cn(
@@ -1760,7 +2087,9 @@ function WorkflowStepRow({
           >
             {index + 1}.
           </span>
-          {renderStatusIcon()}
+          <span className="flex size-3.5 shrink-0 items-center justify-center">
+            {renderStatusIcon()}
+          </span>
           <AgentKindChip kind={kind} muted={isPendingFuture} />
           {isEditing ? (
             <input
@@ -1784,24 +2113,38 @@ function WorkflowStepRow({
               aria-label="rename agent"
             />
           ) : (
-            <span className="truncate font-semibold">{run.name}</span>
+            <span className="min-w-0 flex-1 truncate text-left font-semibold">{run.name}</span>
           )}
-        </span>
-        <span className="flex shrink-0 items-center gap-1.5">
-          <span
-            className={cn(
-              'text-[10px] font-normal tabular-nums',
-              isPendingFuture ? 'text-muted-foreground/60' : 'opacity-60',
-            )}
-            title={`model: ${resolvedModel}`}
-          >
-            {modelLabel}
-          </span>
           {renderActionIndicator()}
-        </span>
+        </div>
+        <div className="flex w-full items-center justify-between gap-2 pl-[22px] pt-0.5">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <ProviderGlyph
+              provider={telemetry?.provider ?? getModelProvider(resolvedModel)}
+              muted={isPendingFuture}
+            />
+            <span
+              className={cn(
+                'min-w-0 truncate text-[10px] font-normal tabular-nums',
+                isPendingFuture ? 'text-muted-foreground/60' : 'opacity-60',
+              )}
+              title={`model: ${resolvedModel}`}
+            >
+              {modelLabel}
+            </span>
+          </span>
+          {stepCost > 0 && (
+            <span
+              className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground/60"
+              title={`estimated cost: ${formatCost(stepCost)}`}
+            >
+              {formatCost(stepCost)}
+            </span>
+          )}
+        </div>
         <div
           className={cn(
-            'w-full basis-full grid transition-[grid-template-rows] duration-200 ease-out',
+            'grid w-full transition-[grid-template-rows] duration-200 ease-out',
             isSelected && !isPendingFuture ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]',
           )}
         >
@@ -1821,42 +2164,39 @@ function WorkflowStepRow({
         </div>
       </div>
       {pendingConfirm ? (
-        <div className="rounded border border-warning/50 bg-warning/10 px-2.5 py-2 text-[11px]">
-          <p className="mb-2 font-medium text-foreground">
-            {blockReason === 'summarizer'
-              ? 'the summarizer is still running.'
-              : 'open questions to resolve first.'}
-          </p>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setPendingConfirm(false);
-              }}
-              className="rounded bg-warning px-2 py-0.5 text-[10px] font-semibold text-warning-foreground hover:opacity-90"
-            >
-              {blockReason === 'summarizer' ? 'wait' : 'resolve first'}
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setPendingConfirm(false);
-                onStart();
-              }}
-              className="rounded border border-border px-2 py-0.5 text-[10px] font-semibold text-foreground hover:bg-muted"
-            >
-              force spawn
-            </button>
-          </div>
+        <div className="flex items-center gap-2 rounded-md bg-warning/5 px-2.5 py-1.5 text-[11px]">
+          <AlertTriangle size={12} aria-hidden className="shrink-0 text-warning" />
+          <span className="min-w-0 flex-1 truncate text-foreground">
+            {blockReason === 'summarizer' ? 'Summarizer still running.' : 'Open questions first.'}
+          </span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setPendingConfirm(false);
+            }}
+            className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            {blockReason === 'summarizer' ? 'Wait' : 'Resolve first'}
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setPendingConfirm(false);
+              onStart();
+            }}
+            className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold text-warning transition-colors hover:bg-warning/10"
+          >
+            Force start
+          </button>
         </div>
       ) : null}
     </div>
   );
 }
 
-interface AgentRowProps {
+type AgentRowProps = {
   readonly run: Agent;
   readonly kind: AgentKind;
   readonly index: number;
@@ -1872,7 +2212,7 @@ interface AgentRowProps {
   readonly onRenameCommit: (name: string) => void;
   readonly onRenameCancel: () => void;
   readonly onDelete: () => void;
-}
+};
 
 function AgentRow({
   run,
@@ -1906,10 +2246,14 @@ function AgentRow({
   const [draft, setDraft] = useState(run.name);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   useEffect(() => {
-    if (isEditing) setDraft(run.name);
+    if (isEditing) {
+      setDraft(run.name);
+    }
   }, [isEditing, run.name]);
   useEffect(() => {
-    if (isEditing) setConfirmingDelete(false);
+    if (isEditing) {
+      setConfirmingDelete(false);
+    }
   }, [isEditing]);
 
   return (
@@ -1920,7 +2264,9 @@ function AgentRow({
       onClick={isEditing ? undefined : onClick}
       onDoubleClick={isEditing ? undefined : onRenameStart}
       onKeyDown={(e) => {
-        if (isEditing) return;
+        if (isEditing) {
+          return;
+        }
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onClick();
@@ -1930,11 +2276,6 @@ function AgentRow({
         'group rounded border transition-colors',
         isEditing ? '' : 'cursor-pointer',
         isSelected ? 'bg-elevated' : 'bg-muted/40 hover:bg-muted/60',
-        // State signal lives on the border, never on the dot, never on
-        // the content. running > unread > selected > idle. Static colors
-        // only; the prior `spin-border` and `animate-border-pulse` here
-        // were the same GPU-heavy conic-gradient / oklch border-color
-        // animations dropped from the workflow row variant.
         run.status === 'running'
           ? 'border-info/60'
           : agentHasUnread(run, isSelected && isTaskActive)
@@ -1986,8 +2327,8 @@ function AgentRow({
             {run.name}
           </span>
         )}
-        {!isEditing ? (
-          confirmingDelete ? (
+        {!isEditing &&
+          (confirmingDelete ? (
             <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"
@@ -2011,6 +2352,7 @@ function AgentRow({
             </div>
           ) : (
             <div className="flex shrink-0 items-center gap-1.5">
+              <ProviderGlyph provider={telemetry?.provider} />
               <span className="text-2xs text-muted-foreground/70 group-hover:hidden">
                 <AgentLifetime run={run} />
               </span>
@@ -2027,8 +2369,7 @@ function AgentRow({
                 <Trash2 size={11} aria-hidden />
               </button>
             </div>
-          )
-        ) : null}
+          ))}
       </div>
       <div
         className={cn(
@@ -2057,16 +2398,15 @@ function AgentRow({
 function findContextWindow(model: string): number | null {
   for (const cap of Object.values(PROVIDER_CAPABILITIES)) {
     const m = cap.models.find((mm) => mm.id === model);
-    if (m) return m.contextWindow;
+    if (m) {
+      return m.contextWindow;
+    }
   }
   return null;
 }
 
 function AgentLifetime({ run }: { run: Agent }) {
   const isLive = !!run.startedAt && !run.completedAt;
-  // Subscribe to a shared 5s ticker so the relative label refreshes without
-  // spawning one setInterval per live agent. The hook no-ops when isLive is
-  // false, completed agents render once and never re-tick.
   const now = useNow(5_000, isLive);
   void now;
 
@@ -2100,29 +2440,39 @@ function ContextWindowBar({
   telemetry: TelemetryRecord | null;
   aggregate: AgentAggregate | null;
 }) {
-  if (!telemetry) return null;
+  if (!telemetry) {
+    return null;
+  }
   const window = findContextWindow(telemetry.model);
-  if (!window) return null;
-  // Conversation size proxy: sum of per-turn uncached input deltas + assistant
-  // output across the session. Each turn's `inputTokens` is the *new* tokens
-  // added (the cached prefix isn't double-counted), and each `outputTokens`
-  // becomes part of history for the next turn. Avoids the `cache_read` trap:
-  // claude-code's per-turn `cache_read_input_tokens` sums every sub-call in a
-  // tool loop, so adding it would multiply by the number of iterations.
+  if (!window) {
+    return null;
+  }
   const cumulativeInput = aggregate?.inputTokens ?? telemetry.inputTokens;
   const cumulativeOutput = aggregate?.outputTokens ?? telemetry.outputTokens;
   const used = cumulativeInput + cumulativeOutput;
   const pct = Math.min(1, used / window);
   const barTone = (() => {
-    if (pct >= 0.9) return 'bg-danger';
-    if (pct >= 0.75) return 'bg-warning';
-    if (pct >= 0.5) return 'bg-info';
+    if (pct >= 0.9) {
+      return 'bg-danger';
+    }
+    if (pct >= 0.75) {
+      return 'bg-warning';
+    }
+    if (pct >= 0.5) {
+      return 'bg-info';
+    }
     return 'bg-success';
   })();
   const iconTone = (() => {
-    if (pct >= 0.9) return 'text-danger';
-    if (pct >= 0.75) return 'text-warning';
-    if (pct >= 0.5) return 'text-info';
+    if (pct >= 0.9) {
+      return 'text-danger';
+    }
+    if (pct >= 0.75) {
+      return 'text-warning';
+    }
+    if (pct >= 0.5) {
+      return 'text-info';
+    }
     return 'text-success';
   })();
   const windowLabel = window >= 1_000_000 ? `${window / 1_000_000}M` : `${window / 1_000}k`;
@@ -2146,6 +2496,37 @@ function ContextWindowBar({
           style={{ width: `${pct * 100}%` }}
         />
       </div>
+    </div>
+  );
+}
+
+function WorkflowStartButton({
+  sessionId,
+  variant,
+}: {
+  sessionId: SessionId;
+  variant: 'empty' | 'attach';
+}) {
+  const onClick = () => {
+    window.dispatchEvent(
+      new CustomEvent('goodboy:open-workflow-builder', { detail: { sessionId } }),
+    );
+  };
+  return (
+    <div className={variant === 'empty' ? '' : 'mt-1.5'}>
+      <button
+        type="button"
+        onClick={onClick}
+        className={cn(
+          'flex w-full items-center gap-2 rounded border border-dashed border-border-soft px-2 py-1.5 text-left text-muted-foreground transition-colors hover:border-border hover:bg-muted/50 hover:text-foreground',
+          variant === 'empty' ? 'text-xs' : 'text-2xs',
+        )}
+      >
+        <Plus size={variant === 'empty' ? 13 : 11} aria-hidden className="shrink-0" />
+        <span className="min-w-0 truncate">
+          {variant === 'empty' ? 'Start a workflow' : 'Attach another workflow'}
+        </span>
+      </button>
     </div>
   );
 }

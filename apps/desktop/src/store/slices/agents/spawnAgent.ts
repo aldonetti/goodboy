@@ -3,6 +3,7 @@ import type {
   IsoDateTime,
   PlanId,
   PlanWithCount,
+  ProviderId,
   SessionId,
   Step,
   StepId,
@@ -20,24 +21,31 @@ import {
   type AgentKind,
 } from '../../../features/session/agent-kind';
 import { buildPlanKickoffSection, composeKickoff } from '../../kickoff';
+import { fanOutClusters, selectFanOutPlan } from '../workflows/clusterImplementation';
 import type { GetFn, SetFn } from './types';
 
-interface SpawnArgs {
+type SpawnArgs = {
   stepId?: StepId;
   workflowRunId?: WorkflowRunId;
   name?: string;
   model?: string;
+  provider?: ProviderId;
   effort?: string;
   initialPrompt?: string;
   triggeredPlanId?: PlanId;
   kindOverride?: AgentKind;
-}
+  sourceThreadId?: string;
+  sourceCommentUrl?: string;
+  deferKickoff?: boolean;
+};
 
-export function spawnAgent(set: SetFn, get: GetFn) {
+export const spawnAgent = (set: SetFn, get: GetFn) => {
   return async (sessionId: SessionId, args: SpawnArgs): Promise<AgentId> => {
     const state = get();
     const session = state.sessions.find((s) => s.id === sessionId);
-    if (!session) throw new Error(`session not found: ${sessionId}`);
+    if (!session) {
+      throw new Error(`session not found: ${sessionId}`);
+    }
     let resolvedName = args.name;
     let stepPromptPrefix = '';
     if (args.stepId) {
@@ -52,7 +60,9 @@ export function spawnAgent(set: SetFn, get: GetFn) {
       } else {
         const attachedIds = new Set(session.workflowRuns.map((r) => r.workflowId));
         for (const t of templates) {
-          if (!attachedIds.has(t.id)) continue;
+          if (!attachedIds.has(t.id)) {
+            continue;
+          }
           const found = t.steps.find((s) => s.id === args.stepId);
           if (found) {
             step = found;
@@ -61,7 +71,9 @@ export function spawnAgent(set: SetFn, get: GetFn) {
         }
       }
       if (step) {
-        if (!resolvedName) resolvedName = step.name;
+        if (!resolvedName) {
+          resolvedName = step.name;
+        }
         stepPromptPrefix = step.promptPrefix;
       }
     }
@@ -82,6 +94,8 @@ export function spawnAgent(set: SetFn, get: GetFn) {
       status: 'pending',
       ...(args.kindOverride !== undefined && { kind: args.kindOverride }),
       ...(workspaceVerbositySeed && { verbosity: workspaceVerbositySeed }),
+      ...(args.sourceThreadId !== undefined && { sourceThreadId: args.sourceThreadId }),
+      ...(args.sourceCommentUrl !== undefined && { sourceCommentUrl: args.sourceCommentUrl }),
     });
     const refreshed = await invokeAgentList(sessionId);
     set((s) => ({
@@ -95,6 +109,12 @@ export function spawnAgent(set: SetFn, get: GetFn) {
       },
       ...(args.model !== undefined && {
         agentModelOverride: { ...s.agentModelOverride, [inserted.id]: args.model },
+      }),
+      ...(args.provider !== undefined && {
+        agentProviderOverride: { ...s.agentProviderOverride, [inserted.id]: args.provider },
+      }),
+      ...(args.effort !== undefined && {
+        agentEffortOverride: { ...s.agentEffortOverride, [inserted.id]: args.effort },
       }),
       ...(args.kindOverride !== undefined && {
         agentKindOverride: { ...s.agentKindOverride, [inserted.id]: args.kindOverride },
@@ -110,24 +130,59 @@ export function spawnAgent(set: SetFn, get: GetFn) {
     const engagePlan = isImplementer || (kindConsumesPlan(effectiveKind) && hasExplicitPlanContext);
     let planSection = '';
     let planToConsume: PlanWithCount | null = null;
+    let planForKickoff: PlanWithCount | null = null;
+    let explicitPlan: PlanWithCount | null = null;
     if (engagePlan) {
       const { section: latestSection, plan: latestPlan } = await buildPlanKickoffSection(
         sessionId,
         args.workflowRunId,
       );
-      const explicitPlan =
+      explicitPlan =
         args.triggeredPlanId !== undefined
           ? (get().sessionPlans[sessionId]?.find((p) => p.id === args.triggeredPlanId) ?? null)
           : null;
       planSection = explicitPlan
         ? ['Active plan to execute:', '', explicitPlan.bodyMd].join('\n')
         : latestSection;
+      planForKickoff = explicitPlan ?? latestPlan;
       const workflowAutoConsume = args.stepId !== undefined && latestPlan?.status === 'active';
       planToConsume = explicitPlan ?? (workflowAutoConsume ? latestPlan : null);
     }
+
+    const fanOutPlan =
+      isImplementer && !args.deferKickoff
+        ? selectFanOutPlan(get, sessionId, { workflowRunId: args.workflowRunId, explicitPlan })
+        : null;
+    const clusters =
+      fanOutPlan?.clusters &&
+      fanOutPlan.clusters.length >= 2 &&
+      (args.initialPrompt ?? '').length === 0
+        ? fanOutPlan.clusters
+        : undefined;
+    if (clusters && clusters.length >= 2) {
+      const consumeTarget = planToConsume ?? fanOutPlan;
+      if (consumeTarget) {
+        await invokeAddPlanConsumption(consumeTarget.id, inserted.id);
+        const refreshedPlans = await invokeListPlansForSession(sessionId);
+        const consumptions = await invokeListConsumptionsForPlan(consumeTarget.id);
+        set((s) => ({
+          sessionPlans: { ...s.sessionPlans, [sessionId]: refreshedPlans },
+          planConsumptions: { ...s.planConsumptions, [consumeTarget.id]: consumptions },
+        }));
+      }
+      await fanOutClusters(set, get, sessionId, inserted, clusters, fanOutPlan!.title);
+      return inserted.id;
+    }
+
     const kickoff = composeKickoff(planSection, baseKickoff);
     if (kickoff.length > 0) {
-      void get().sendTurn({ sessionId, agentId: inserted.id, content: kickoff });
+      if (args.deferKickoff) {
+        set((s) => ({
+          pendingResolverKickoff: { ...s.pendingResolverKickoff, [inserted.id]: kickoff },
+        }));
+      } else {
+        void get().sendTurn({ sessionId, agentId: inserted.id, content: kickoff });
+      }
     }
 
     if (planToConsume) {
@@ -142,4 +197,4 @@ export function spawnAgent(set: SetFn, get: GetFn) {
 
     return inserted.id;
   };
-}
+};

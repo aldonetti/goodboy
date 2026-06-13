@@ -1379,13 +1379,14 @@ dependencies = [
 
 [[package]]
 name = "goodboy-desktop"
-version = "0.1.7"
+version = "0.1.13"
 dependencies = [
  "base64 0.22.1",
  "dirs 5.0.1",
  "keyring",
  "libc",
  "log",
+ "objc2",
  "portable-pty",
  "regex",
  "reqwest 0.12.28",

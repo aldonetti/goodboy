@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IsoDateTime, ProviderRunId, Session, SessionId, WorkspaceId } from '@goodboy/types';
 
-// Module mocks, hoisted before store import.
 const cancelTurnSpy = vi.fn();
 
 vi.mock('../features/chat/turn', () => ({
   runTurn: vi.fn(),
   cancelTurn: cancelTurnSpy,
+  listLiveRunIds: vi.fn(async () => new Set<string>()),
   encodeAuthRequiredMessage: () => '',
   isAuthErrorMessage: () => false,
 }));
@@ -57,6 +57,7 @@ vi.mock('@goodboy/db', () => ({
   upsertContextSlot: vi.fn(),
   insertOpenQuestion: vi.fn(async () => undefined),
   markOpenQuestionsResolvedByText: vi.fn(async () => 0),
+  listResolvedQuestionTextsForSession: vi.fn(async () => []),
   insertTurnEvent: vi.fn(async () => undefined),
   insertTurnEventsBatch: vi.fn(async () => undefined),
   listWorktreesForSessions: vi.fn(async () => new Map()),
@@ -146,7 +147,6 @@ function buildIdleSession(id: SessionId, wsId: WorkspaceId): Session {
     autoRun: false,
     titleUserEdited: false,
     workflowRuns: [],
-    userStatus: 'wip',
     createdAt: NOW,
     updatedAt: NOW,
   };
@@ -164,7 +164,6 @@ function buildRunningSession(id: SessionId, wsId: WorkspaceId, runId: ProviderRu
     autoRun: false,
     titleUserEdited: false,
     workflowRuns: [],
-    userStatus: 'wip',
     createdAt: NOW,
     updatedAt: NOW,
   };

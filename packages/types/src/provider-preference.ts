@@ -1,15 +1,16 @@
 import type { ProviderId } from './provider-registry';
 
-export interface SessionProviderPreference {
+export type SessionProviderPreference = {
   readonly defaultProvider: ProviderId;
   readonly defaultModel?: string;
   readonly allowTurnOverride: boolean;
-}
+  readonly enabledProviders?: ReadonlyArray<ProviderId>;
+};
 
-export interface TurnProviderOverride {
+export type TurnProviderOverride = {
   readonly providerId: ProviderId;
   readonly model?: string;
-}
+};
 
 export const DEFAULT_SESSION_PROVIDER_PREFERENCE: SessionProviderPreference = {
   defaultProvider: 'anthropic',

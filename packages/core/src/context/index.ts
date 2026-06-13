@@ -13,6 +13,7 @@ export {
   extractClusterDone,
   extractClustersFromMarker,
   extractCommentResolved,
+  extractCommentWontfix,
   extractFilesTouched,
   extractHandoff,
   extractMarkers,
@@ -21,9 +22,11 @@ export {
   isReviewThreadId,
   mergeIntoSlot,
   removeFromSlot,
+  stripControlMarkers,
   type ExtractedCluster,
   type ExtractedScoutArea,
   type ExtractedCommentResolution,
+  type ExtractedCommentWontfix,
   type ExtractedHandoff,
   type ExtractedPlan,
   type ExtractedQuestion,
@@ -35,3 +38,4 @@ export {
   type AutoPopulateInput,
   type AutoPopulateResult,
 } from './auto-populate';
+export { addQuestionsToSlot, removeQuestionsFromSlot } from './slot-questions';

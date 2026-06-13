@@ -12,7 +12,6 @@ import type {
   WorkspaceId,
 } from '@goodboy/types';
 
-// Module mocks, these MUST be hoisted before importing the store.
 const runTurnSpy = vi.fn();
 const cancelTurnSpy = vi.fn();
 
@@ -73,6 +72,7 @@ vi.mock('@goodboy/db', () => ({
   upsertContextSlot: vi.fn(),
   insertOpenQuestion: vi.fn(async () => undefined),
   markOpenQuestionsResolvedByText: vi.fn(async () => 0),
+  listResolvedQuestionTextsForSession: vi.fn(async () => []),
   insertTurnEvent: vi.fn(async () => undefined),
   insertTurnEventsBatch: vi.fn(async () => undefined),
   listWorktreesForSessions: vi.fn(async () => new Map()),
@@ -165,7 +165,6 @@ function buildSession(): Session {
     autoRun: false,
     titleUserEdited: false,
     workflowRuns: [],
-    userStatus: 'wip',
     createdAt: now,
     updatedAt: now,
   };
@@ -186,9 +185,7 @@ function buildRule(overrides: Partial<PermissionRule>): PermissionRule {
   };
 }
 
-async function* emptyStream(): AsyncIterable<TurnEvent> {
-  // emit nothing, turn ends immediately
-}
+async function* emptyStream(): AsyncIterable<TurnEvent> {}
 
 describe('sendTurn, permission proxy integration', () => {
   beforeEach(async () => {
@@ -307,7 +304,6 @@ describe('sendTurn, permission proxy integration', () => {
     expect(args.allowedTools).toEqual([]);
     expect(args.disallowedTools).toEqual([]);
     expect(args.permissionMode).toBe('bypassPermissions');
-    // regression guard: never carry the legacy bypass flag through the JS payload
     expect(JSON.stringify(args)).not.toContain('dangerously-skip-permissions');
   });
 

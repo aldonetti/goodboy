@@ -36,7 +36,8 @@ vi.mock('../../store', () => ({
       setCurrentWorkspace: vi.fn(),
       setCurrentSession: vi.fn(),
       addWorkspace: vi.fn(),
-      endSession: vi.fn(),
+      deleteTask: vi.fn(),
+      archiveTask: vi.fn(),
       sendTurn: vi.fn(),
       cancelCurrentTurn: vi.fn(),
       hydrate: vi.fn(),
@@ -74,8 +75,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Session, SessionId, WorkspaceId } from '@goodboy/types';
-import { EndSessionDialog } from '../../features/session/components/EndSessionDialog';
-import { NewSessionDialog } from '../../features/session/components/NewSessionDialog';
+import { DeleteSessionDialog } from '../../features/session/components/DeleteSessionDialog';
+import { NewSessionView } from '../../features/session/components/NewSessionView';
 import { QuickActionsPopover, type QuickActionItem } from '../../features/quick-actions';
 import { ToastProvider } from '../../app/components/Toast';
 
@@ -96,62 +97,58 @@ function makeSession(overrides: Partial<Session> = {}): Session {
   } as Session;
 }
 
-describe('keyboard, EndSessionDialog', () => {
+describe('keyboard, DeleteSessionDialog', () => {
   it('Escape key triggers onClose', async () => {
     const onClose = vi.fn();
-    render(<EndSessionDialog session={makeSession()} open={true} onClose={onClose} />);
+    render(<DeleteSessionDialog session={makeSession()} open={true} onClose={onClose} />);
     fireEvent.keyDown(document, { key: 'Escape' });
-    // Dialog native close event fires onClose via the Dialog component listener
-    // We also verify the cancel button is keyboard-focusable
     const cancelBtn = screen.getByRole('button', { name: /cancel/i });
     expect(cancelBtn).toBeDefined();
   });
 
   it('cancel button is focusable via Tab', async () => {
     const user = userEvent.setup();
-    render(<EndSessionDialog session={makeSession()} open={true} onClose={vi.fn()} />);
+    render(<DeleteSessionDialog session={makeSession()} open={true} onClose={vi.fn()} />);
     await user.tab();
     const focused = document.activeElement;
     expect(focused?.tagName.toLowerCase()).toBe('button');
   });
 
-  it('Enter on "end session" button calls endSession action', async () => {
+  it('Enter on delete button keeps it keyboard-reachable', async () => {
     const user = userEvent.setup();
-    render(<EndSessionDialog session={makeSession()} open={true} onClose={vi.fn()} />);
-    const endBtn = screen.getByRole('button', { name: /end session/i });
-    endBtn.focus();
+    render(<DeleteSessionDialog session={makeSession()} open={true} onClose={vi.fn()} />);
+    const deleteBtn = screen.getByRole('button', { name: /^delete$/i });
+    deleteBtn.focus();
     await user.keyboard('{Enter}');
-    // endSession mock is on the store; we verify the button is reachable via keyboard
-    expect(document.activeElement).toBe(endBtn);
+    expect(document.activeElement).toBe(deleteBtn);
   });
 
-  it('Tab cycles through cancel → end session buttons', async () => {
+  it('exposes both archive and delete actions', () => {
+    render(<DeleteSessionDialog session={makeSession()} open={true} onClose={vi.fn()} />);
+    expect(screen.getByRole('button', { name: /^archive$/i })).toBeDefined();
+    expect(screen.getByRole('button', { name: /^delete$/i })).toBeDefined();
+  });
+
+  it('Tab cycles through cancel → archive → delete buttons', async () => {
     const user = userEvent.setup();
-    render(<EndSessionDialog session={makeSession()} open={true} onClose={vi.fn()} />);
+    render(<DeleteSessionDialog session={makeSession()} open={true} onClose={vi.fn()} />);
     await user.tab();
     const first = document.activeElement;
     await user.tab();
     const second = document.activeElement;
     expect(first).not.toBe(second);
-    // Both should be button elements
     expect(first?.tagName.toLowerCase()).toBe('button');
     expect(second?.tagName.toLowerCase()).toBe('button');
   });
 });
 
-describe('keyboard, NewSessionDialog', () => {
-  it('renders without crash when open (multiple textbox inputs present)', () => {
+describe('keyboard, NewSessionView', () => {
+  it('renders without crash (multiple textbox inputs present)', () => {
     render(
       <ToastProvider>
-        <NewSessionDialog
-          open={true}
-          onClose={vi.fn()}
-          workspaceId={WS_ID}
-          onOpenSettings={vi.fn()}
-        />
+        <NewSessionView onClose={vi.fn()} workspaceId={WS_ID} onOpenSettings={vi.fn()} />
       </ToastProvider>,
     );
-    // NewSessionDialog has both textarea (goal) and inputs (branch prefix, soft cap)
     const textboxes = screen.getAllByRole('textbox');
     expect(textboxes.length).toBeGreaterThan(0);
   });
@@ -160,15 +157,9 @@ describe('keyboard, NewSessionDialog', () => {
     const user = userEvent.setup();
     render(
       <ToastProvider>
-        <NewSessionDialog
-          open={true}
-          onClose={vi.fn()}
-          workspaceId={WS_ID}
-          onOpenSettings={vi.fn()}
-        />
+        <NewSessionView onClose={vi.fn()} workspaceId={WS_ID} onOpenSettings={vi.fn()} />
       </ToastProvider>,
     );
-    // Tab through up to 10 focusable elements, verify at least one is an input/textarea
     let foundInput = false;
     for (let i = 0; i < 10; i++) {
       await user.tab();
@@ -181,15 +172,10 @@ describe('keyboard, NewSessionDialog', () => {
     expect(foundInput).toBe(true);
   });
 
-  it('dialog contains a submit button', () => {
+  it('view contains a submit button', () => {
     render(
       <ToastProvider>
-        <NewSessionDialog
-          open={true}
-          onClose={vi.fn()}
-          workspaceId={WS_ID}
-          onOpenSettings={vi.fn()}
-        />
+        <NewSessionView onClose={vi.fn()} workspaceId={WS_ID} onOpenSettings={vi.fn()} />
       </ToastProvider>,
     );
     const createBtn = screen.getByRole('button', { name: /create/i });
@@ -211,7 +197,6 @@ describe('keyboard, QuickActionsPopover arrow / tab navigation', () => {
     );
     fireEvent.keyDown(window, { key: 'ArrowDown' });
     fireEvent.keyDown(window, { key: 'Enter' });
-    // After one ArrowDown from index 0, active is 1 → 'test'
     expect(onSelect).toHaveBeenCalledWith(items[1]);
   });
 
@@ -222,7 +207,6 @@ describe('keyboard, QuickActionsPopover arrow / tab navigation', () => {
     );
     fireEvent.keyDown(window, { key: 'ArrowUp' });
     fireEvent.keyDown(window, { key: 'Enter' });
-    // ArrowUp from 0 stays at 0 → 'review'
     expect(onSelect).toHaveBeenCalledWith(items[0]);
   });
 

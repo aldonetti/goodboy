@@ -27,24 +27,18 @@ import {
   XCircle,
   type LucideIcon,
 } from 'lucide-react';
-import { Divider, ScrollArea, ScrollFade, Textarea, Dialog, Markdown, cn } from '@goodboy/ui';
+import { Divider, ScrollFade, Textarea, Dialog, Markdown, cn } from '@goodboy/ui';
 import { SLOT_KEYS, SLOT_LABELS, type SlotKey } from '@goodboy/core';
 import type {
-  AgentId,
   ContextSlot,
   ContextSlotHistoryEntry,
-  PlanId,
   PlanStatus,
-  PlanWithCount,
   PrCheckRun,
   Session,
   SessionId,
   TelemetryRecord,
-  WorktreeStatus,
 } from '@goodboy/types';
 import { QuestionsTab } from '../QuestionsTab';
-import { useOpenQuestions } from '../QuestionsTab/useOpenQuestions';
-import { PlansModal } from '../../../../features/plans/components/PlansModal';
 import { PullRequestChip } from '../../../../features/github/components/PullRequestChip';
 import { DiffViewerDialog } from '../../../../features/permissions/components/DiffViewerDialog';
 import { worktreeStatus } from '../../../../features/worktree/worktree';
@@ -52,9 +46,9 @@ import { TerminalDock } from '../../../../features/terminal/components/TerminalD
 import {
   EMPTY_ARRAY,
   useAppStore,
-  useDiffComments,
   useFilesTouched,
   useSessionLoading,
+  useSessionOpenQuestions,
   useSessionPlans,
   useSessionSlots,
   useSlotHistory,
@@ -66,9 +60,6 @@ interface ContextPanelProps {
   collapsed?: boolean;
   onCollapse?: () => void;
   onExpand?: () => void;
-  // Keep-alive aware: false when this panel is mounted but hidden behind
-  // another session. Effects that touch DB or network gate on this so
-  // background panels don't churn.
   isActive?: boolean;
 }
 
@@ -77,7 +68,7 @@ type SummarizerStatusKind = 'idle' | 'running' | 'error';
 const ICON_BTN =
   'rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground' as const;
 
-type PanelTab = 'context' | 'plans' | 'questions' | 'terminal';
+type PanelTab = 'context' | 'terminal';
 
 export function ContextPanel({
   session,
@@ -94,37 +85,23 @@ export function ContextPanel({
     (s) => s.sessionTelemetry[session.id] ?? (EMPTY_ARRAY as ReadonlyArray<TelemetryRecord>),
   );
   const plans = useSessionPlans(session.id);
+  const loadSessionPlans = useAppStore((s) => s.loadSessionPlans);
   const [tab, setTab] = useState<PanelTab>('context');
-  const sendTurn = useAppStore((s) => s.sendTurn);
-  const { questions, loadQuestions } = useOpenQuestions();
+  const [questionsExpanded, setQuestionsExpanded] = useState(true);
+  const questions = useSessionOpenQuestions(session.id);
+  const loadSessionOpenQuestions = useAppStore((s) => s.loadSessionOpenQuestions);
 
   useEffect(() => {
     if (!isActive) return;
-    void loadQuestions(session.id);
-  }, [isActive, session.id, loadQuestions]);
+    void loadSessionOpenQuestions(session.id);
+  }, [isActive, session.id, loadSessionOpenQuestions]);
 
-  // Route each cluster's batched answer to the cluster's owner agent.
-  // When targetAgentId is null (orphan cluster) we fall through to
-  // sendTurn's default behaviour: it picks the currently-selected agent
-  // for the session, matching the pre-clustering UX.
-  const onSubmitAnswers = useCallback(
-    async (content: string, targetAgentId: AgentId | null) => {
-      await sendTurn({
-        sessionId: session.id,
-        content,
-        agentId: targetAgentId ?? undefined,
-      });
-    },
-    [sendTurn, session.id],
-  );
+  useEffect(() => {
+    if (!isActive) return;
+    void loadSessionPlans(session.id);
+  }, [isActive, session.id, loadSessionPlans]);
 
-  // Files + GitHub data lifted to the panel so the tab badges stay live
-  // regardless of the active tab, and the PR / diff-comment fetches fire
-  // even before the user visits those tabs, matching the behaviour of the
-  // old SessionMetaFooter, which always rendered for the current session.
   const filesTouched = useFilesTouched(session.id, isActive);
-  const github = useAppStore((s) => s.sessionGithub[session.id as SessionId]);
-  const branch = useAppStore((s) => s.sessionBranches[session.id as SessionId] ?? null);
   const loadDiffComments = useAppStore((s) => s.loadDiffComments);
 
   useEffect(() => {
@@ -149,11 +126,6 @@ export function ContextPanel({
 
   const workingDir = useAppStore((s) => (s.sessionWorktrees[session.id] ?? [])[0] ?? null);
 
-  // Self-heal the branch cache: an agent can `git switch` directly in the
-  // worktree, moving HEAD without going through changeSessionBranch, which
-  // leaves the sidebar footer chip on a stale branch. Read the real branch off
-  // worktree_status and write it back. Re-runs after each turn (summarizer
-  // tick) and on file-count changes, the moments a branch switch is likely.
   const reconcileSessionBranch = useAppStore((s) => s.reconcileSessionBranch);
   useEffect(() => {
     if (!isActive || !workingDir) return;
@@ -188,8 +160,6 @@ export function ContextPanel({
     [slots, workingDir],
   );
 
-  // open_questions is pinned in a sticky footer (visible across both tabs);
-  // goal/decisions/last_output_summary live in the Context tab.
   const visibleSlotKeys = useMemo(
     () =>
       SLOT_KEYS.filter((k) => k !== 'files_touched' && k !== 'open_questions').sort((a, b) => {
@@ -203,11 +173,8 @@ export function ContextPanel({
     [],
   );
 
-  // Count badges on the tab strip, at-a-glance counts beat hunting through.
-  const plansBadge = plans.length > 0 ? plans.length : null;
-  const hasActivePlan = plans.some((p) => p.status === 'active');
-  const questionsBadge = questions.length > 0 ? questions.length : null;
   const isTerminalOpen = useAppStore((s) => s.terminalSessions[session.id as SessionId] === 'open');
+  const hasActivePlan = plans.some((p) => p.status === 'active');
 
   return (
     <>
@@ -244,10 +211,7 @@ export function ContextPanel({
             <TabStrip
               tab={tab}
               onPick={setTab}
-              plansBadge={plansBadge}
-              plansWarning={hasActivePlan}
               summarizerRunning={summarizer.status === 'running'}
-              questionsBadge={questionsBadge}
               isTerminalOpen={isTerminalOpen}
             />
             <div className="flex shrink-0 items-center gap-1">
@@ -274,10 +238,6 @@ export function ContextPanel({
           </header>
         </div>
 
-        {/* Tab content, Context / Plans / Questions / Files / GitHub / Terminal. Open
-            Questions is pinned across every tab via the sticky footer below.
-            Terminal is always mounted (visibility toggled) so output is not
-            lost when the user switches away mid-run. */}
         <div className="relative flex min-h-0 flex-1 flex-col">
           <div
             className={cn(
@@ -292,49 +252,104 @@ export function ContextPanel({
               key={tab}
               className="flex min-h-0 flex-1 flex-col px-3 pb-3 pt-2 motion-safe:animate-fade-in"
             >
-              {tab === 'context' ? (
-                <div className="flex min-h-0 flex-1 flex-col gap-2.5">
-                  <ScrollFade className="flex-1" viewportClassName="p-1">
-                    <ul className="flex flex-col gap-2.5">
-                      {visibleSlotKeys.map((key) => {
-                        const slot = slotsByKey.get(key);
-                        return (
-                          <SlotRow
-                            key={key}
-                            sessionId={session.id}
-                            slotKey={key}
-                            slot={slot}
-                            loading={loading.slots}
-                            isSummarizing={summarizer.status === 'running'}
-                            onCommit={(value) => void upsertSessionSlot(session.id, key, value)}
-                          />
-                        );
-                      })}
-                    </ul>
-                  </ScrollFade>
-                  <ChangesStrip
-                    sessionId={session.id}
-                    workingDir={workingDir}
-                    filesTouched={filesTouched}
-                  />
-                </div>
-              ) : tab === 'plans' ? (
-                <PlansTabContent sessionId={session.id} />
-              ) : (
-                <QuestionsTab sessionId={session.id} onSubmit={onSubmitAnswers} />
-              )}
+              <div className="flex min-h-0 flex-1 flex-col gap-2.5">
+                <ScrollFade className="flex-1" viewportClassName="p-1">
+                  <ul className="flex flex-col gap-2.5">
+                    {visibleSlotKeys.slice(0, 1).map((key) => {
+                      const slot = slotsByKey.get(key);
+                      return (
+                        <SlotRow
+                          key={key}
+                          sessionId={session.id}
+                          slotKey={key}
+                          slot={slot}
+                          loading={loading.slots}
+                          isSummarizing={summarizer.status === 'running'}
+                          onCommit={(value) => void upsertSessionSlot(session.id, key, value)}
+                        />
+                      );
+                    })}
+
+                    {questions.length > 0 ? (
+                      <li className="flex flex-none flex-col rounded-lg ring-1 ring-warning/60 bg-muted/40 overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => setQuestionsExpanded((v) => !v)}
+                          aria-expanded={questionsExpanded}
+                          className="flex items-center gap-2 p-3 text-left w-full"
+                        >
+                          <span
+                            aria-hidden
+                            className="flex size-5 shrink-0 items-center justify-center rounded-md bg-warning/10 ring-1 ring-warning/20"
+                          >
+                            <HelpCircle size={11} className="text-warning" aria-hidden />
+                          </span>
+                          <span className="flex min-w-0 flex-1 items-baseline gap-1.5 text-2xs font-semibold uppercase tracking-[0.08em] text-foreground">
+                            Open Questions
+                            <span className="inline-flex min-w-[1rem] items-center justify-center rounded-full bg-warning/20 px-1 text-[9px] font-medium normal-case tracking-normal text-warning">
+                              {questions.length}
+                            </span>
+                          </span>
+                          {questionsExpanded ? (
+                            <ChevronDown
+                              size={11}
+                              aria-hidden
+                              className="shrink-0 text-muted-foreground/50"
+                            />
+                          ) : (
+                            <ChevronRight
+                              size={11}
+                              aria-hidden
+                              className="shrink-0 text-muted-foreground/50"
+                            />
+                          )}
+                        </button>
+                        {questionsExpanded ? (
+                          <div className="px-3 pb-3">
+                            <QuestionsTab sessionId={session.id} inlineMode />
+                          </div>
+                        ) : null}
+                      </li>
+                    ) : null}
+
+                    {visibleSlotKeys.slice(1).map((key) => {
+                      const slot = slotsByKey.get(key);
+                      return (
+                        <SlotRow
+                          key={key}
+                          sessionId={session.id}
+                          slotKey={key}
+                          slot={slot}
+                          loading={loading.slots}
+                          isSummarizing={summarizer.status === 'running'}
+                          onCommit={(value) => void upsertSessionSlot(session.id, key, value)}
+                        />
+                      );
+                    })}
+                  </ul>
+                </ScrollFade>
+                <ChangesStrip
+                  sessionId={session.id}
+                  workingDir={workingDir}
+                  filesTouched={filesTouched}
+                  plans={plans}
+                  plansLoading={loading.plans}
+                  hasActivePlan={hasActivePlan}
+                />
+              </div>
             </div>
           ) : null}
         </div>
 
         <Divider />
 
-        {/* Sticky footer. Open questions are owned by the Questions tab now,
-            the footer is just a one-click entry point when any are unresolved. */}
-        {questions.length > 0 ? (
+        {questions.length > 0 && (tab === 'terminal' || !questionsExpanded) ? (
           <button
             type="button"
-            onClick={() => setTab('questions')}
+            onClick={() => {
+              setTab('context');
+              setQuestionsExpanded(true);
+            }}
             className="flex shrink-0 items-center justify-between gap-2 border-t border-border-soft/40 bg-warning/5 px-4 py-2.5 text-xs text-warning transition-colors hover:bg-warning/10"
           >
             <span className="flex items-center gap-1.5">
@@ -354,22 +369,11 @@ export function ContextPanel({
 interface TabStripProps {
   readonly tab: PanelTab;
   readonly onPick: (next: PanelTab) => void;
-  readonly plansBadge: number | null;
-  readonly plansWarning: boolean;
   readonly summarizerRunning: boolean;
-  readonly questionsBadge: number | null;
   readonly isTerminalOpen: boolean;
 }
 
-function TabStrip({
-  tab,
-  onPick,
-  plansBadge,
-  plansWarning,
-  summarizerRunning,
-  questionsBadge,
-  isTerminalOpen,
-}: TabStripProps) {
+function TabStrip({ tab, onPick, summarizerRunning, isTerminalOpen }: TabStripProps) {
   return (
     <div role="tablist" aria-label="context panel tabs" className="flex items-center gap-0.5">
       <TabButton
@@ -378,22 +382,6 @@ function TabStrip({
         icon={<BookOpen size={11} aria-hidden />}
         label="Context"
         accentDot={summarizerRunning ? 'bg-info' : null}
-      />
-      <TabButton
-        active={tab === 'plans'}
-        onClick={() => onPick('plans')}
-        icon={<ClipboardList size={11} aria-hidden />}
-        label="Plans"
-        badge={plansBadge}
-        accentDot={plansWarning ? 'bg-warning' : null}
-      />
-      <TabButton
-        active={tab === 'questions'}
-        onClick={() => onPick('questions')}
-        icon={<HelpCircle size={11} aria-hidden />}
-        label="Questions"
-        badge={questionsBadge}
-        accentDot={questionsBadge ? 'bg-warning' : null}
       />
       <TabButton
         active={tab === 'terminal'}
@@ -445,91 +433,6 @@ function TabButton({ active, onClick, icon, label, badge, accentDot }: TabButton
   );
 }
 
-function PlansTabContent({ sessionId }: { sessionId: SessionId }) {
-  const plans = useSessionPlans(sessionId);
-  const loading = useSessionLoading(sessionId);
-  const loadSessionPlans = useAppStore((s) => s.loadSessionPlans);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [focusPlanId, setFocusPlanId] = useState<PlanId | null>(null);
-
-  useEffect(() => {
-    void loadSessionPlans(sessionId);
-  }, [sessionId, loadSessionPlans]);
-
-  if (plans.length === 0 && loading.plans) {
-    return (
-      <div className="flex flex-col gap-2 py-1">
-        <PlansSkeleton />
-      </div>
-    );
-  }
-  if (plans.length === 0) {
-    return <PlansEmpty />;
-  }
-
-  const openModal = (planId: PlanId) => {
-    setFocusPlanId(planId);
-    setModalOpen(true);
-  };
-
-  return (
-    <>
-      <ul
-        className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-1"
-        style={{ scrollbarGutter: 'stable' }}
-      >
-        {plans.map((plan, idx) => (
-          <li key={plan.id}>
-            <button
-              type="button"
-              onClick={() => openModal(plan.id)}
-              title={`Open plan ${idx + 1}, ${plan.title}`}
-              className="group flex w-full items-start gap-2 rounded-lg bg-muted/30 p-2.5 text-left ring-1 ring-border-soft transition-colors hover:bg-muted/60"
-            >
-              <span
-                aria-hidden
-                className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md bg-primary/10 ring-1 ring-primary/20"
-              >
-                <ClipboardList size={11} className="text-primary" aria-hidden />
-              </span>
-              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-2xs uppercase tracking-wide text-muted-foreground/70">
-                    plan {idx + 1}
-                  </span>
-                  <span
-                    className={cn(
-                      'inline-flex w-20 shrink-0 items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] uppercase tracking-wide',
-                      PLAN_STATUS_STYLE[plan.status],
-                    )}
-                  >
-                    {PLAN_STATUS_LABEL[plan.status]}
-                  </span>
-                </div>
-                <span className="line-clamp-2 text-xs font-medium text-foreground">
-                  {plan.title}
-                </span>
-              </div>
-              <ArrowUpRight
-                size={11}
-                aria-hidden
-                className="mt-0.5 shrink-0 text-muted-foreground/40 transition-colors group-hover:text-foreground"
-              />
-            </button>
-          </li>
-        ))}
-      </ul>
-
-      <PlansModal
-        sessionId={sessionId}
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        initialPlanId={focusPlanId ?? plans[plans.length - 1]?.id}
-      />
-    </>
-  );
-}
-
 interface FilesTouchedShape {
   readonly paths: ReadonlyArray<string>;
   readonly count: number;
@@ -537,20 +440,83 @@ interface FilesTouchedShape {
   readonly deletions: number;
 }
 
+const PLAN_STATUS_STYLE: Record<PlanStatus, string> = {
+  active: 'bg-warning/10 text-warning',
+  consumed: 'bg-info/10 text-info',
+  superseded: 'bg-muted text-muted-foreground',
+  discarded: 'bg-muted/60 text-muted-foreground/70 line-through',
+};
+
+const PLAN_STATUS_LABEL: Record<PlanStatus, string> = {
+  active: 'Active',
+  consumed: 'Consumed',
+  superseded: 'Superseded',
+  discarded: 'Discarded',
+};
+
+interface ChangesStripProps {
+  sessionId: SessionId;
+  workingDir: string | null;
+  filesTouched: FilesTouchedShape;
+  plans: ReadonlyArray<{ id: string; status: PlanStatus; title: string }>;
+  plansLoading: boolean;
+  hasActivePlan: boolean;
+}
+
 function ChangesStrip({
   sessionId,
   workingDir,
   filesTouched,
-}: {
-  sessionId: SessionId;
-  workingDir: string | null;
-  filesTouched: FilesTouchedShape;
-}) {
+  plans,
+  plansLoading,
+  hasActivePlan,
+}: ChangesStripProps) {
   const [diffOpen, setDiffOpen] = useState(false);
   const count = filesTouched.count;
 
+  const openPlanStudio = () =>
+    window.dispatchEvent(new CustomEvent('goodboy:open-plan-studio', { detail: { sessionId } }));
+
   return (
     <div className="flex shrink-0 flex-col gap-2 border-t border-border-soft/50 pt-2.5">
+      {plans.length === 0 && plansLoading ? (
+        <PlansSkeleton />
+      ) : (
+        <button
+          type="button"
+          onClick={openPlanStudio}
+          title="Open Plan Studio"
+          aria-label="Open Plan Studio"
+          className={cn(
+            'flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs ring-1 transition-colors hover:bg-foreground/5',
+            plans.length > 0
+              ? 'ring-border-soft'
+              : 'text-muted-foreground/70 ring-border-soft/40 hover:text-foreground',
+          )}
+        >
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <ClipboardList size={12} aria-hidden />
+            {plans.length > 0 ? (
+              <span className="font-medium">
+                {plans.length} plan{plans.length === 1 ? '' : 's'}
+              </span>
+            ) : (
+              <span>No plans yet. Spawn a Plan agent and ask it to map the work.</span>
+            )}
+            {hasActivePlan ? (
+              <span
+                className={cn(
+                  'inline-flex shrink-0 items-center justify-center rounded-full px-1.5 py-0.5 text-[9px] uppercase tracking-wide',
+                  PLAN_STATUS_STYLE['active'],
+                )}
+              >
+                {PLAN_STATUS_LABEL['active']}
+              </span>
+            ) : null}
+          </span>
+          <ArrowUpRight size={12} aria-hidden className="shrink-0 opacity-70" />
+        </button>
+      )}
       <GithubStrip sessionId={sessionId} />
       <PendingResolutionsStrip sessionId={sessionId} />
       {count > 0 ? (
@@ -614,9 +580,6 @@ function PendingResolutionsStrip({ sessionId }: { sessionId: SessionId }) {
   const count = pending.length;
   if (count === 0) return null;
 
-  // Success is self-evident (this strip disappears as the queue drains and each
-  // chat chip flips to "conversation resolved"); push/partial failures surface
-  // through emitNotification inside pushAllResolutions.
   const onPush = async () => {
     if (busy) return;
     setBusy(true);
@@ -778,16 +741,12 @@ interface SlotMeta {
   readonly iconChipBg: string;
   readonly description: string;
   readonly emphasis?: boolean;
-  /** Tailwind ring-* class to swap the default border-soft ring when hasValue. */
   readonly accentRingWhenNonEmpty?: string;
   readonly emptyLabel: string;
   readonly emptyCta: string;
   readonly collapsible?: boolean;
   readonly defaultCollapsed?: boolean;
   readonly singleLine?: boolean;
-  // Read-only slots can't be hand-edited by the user. When empty the row
-  // collapses to an inactive label (no CTA, no click) and switches to the
-  // canvas bg so it visually recedes vs. the live slots.
   readonly readOnly?: boolean;
 }
 
@@ -913,11 +872,6 @@ function SlotRow({
     [onCommit],
   );
 
-  // Per-slot skeleton: while the slots fetch is still in flight and this
-  // particular slot hasn't materialized yet, show a placeholder. Sibling
-  // slots that already arrived render their content independently. Must
-  // come after all hook calls, React requires a stable hook order across
-  // renders, and slot can flip between undefined/defined on workspace switch.
   if (slot === undefined && loading) return <SlotRowSkeleton slotKey={slotKey} />;
 
   const Icon = meta?.icon;
@@ -949,9 +903,6 @@ function SlotRow({
     </button>
   ) : null;
 
-  // Empty slot → blends into the panel bg (no surface). Slot with content →
-  // a step brighter so it reads as "active / has signal." Same rule for every
-  // slot regardless of read-only, emptiness is the only switch.
   const inactive = !hasValue;
   const ringClass = inactive
     ? 'ring-border-soft/30'
@@ -992,9 +943,6 @@ function SlotRow({
             </span>
           ) : null}
         </div>
-        {/* History first, then chevron at the far right. The history button
-            stays hidden until we already have entries in cache, listing it
-            without loading would force a per-slot fetch on every render. */}
         {history.length > 0 ? (
           <button
             type="button"
@@ -1230,9 +1178,6 @@ function SummarizerBadge({
   const retrySummarizer = useAppStore((s) => s.retrySummarizer);
   const [retrying, setRetrying] = useState(false);
 
-  // Reset the retry-spin once the run actually kicks off, the store flips
-  // status to 'running' synchronously, but the icon-only spin is what tells
-  // the user their click was registered.
   useEffect(() => {
     if (status !== 'error') setRetrying(false);
   }, [status]);
@@ -1251,13 +1196,6 @@ function SummarizerBadge({
     </span>
   );
 
-  // Running state: small spinner glyph next to the cost pill. Replaces the
-  // earlier full-panel spin-border, which forced a 400×800px composite layer
-  // with a conic-gradient + mask-composite animation, the heaviest CSS shape
-  // possible on WKWebView. With 5 keep-alive ContextPanels each potentially
-  // wearing one, the GPU compositor stalled for 200-300ms during cursor
-  // movement (verified via Web Inspector perf trace). A 10px Loader2 is one
-  // tiny layer, negligible cost.
   if (status === 'running') {
     return (
       <span className="flex items-center gap-1">
@@ -1298,45 +1236,4 @@ function SummarizerBadge({
   }
 
   return costPill;
-}
-
-const PLAN_STATUS_STYLE: Record<PlanStatus, string> = {
-  active: 'bg-warning/10 text-warning',
-  consumed: 'bg-info/10 text-info',
-  superseded: 'bg-muted text-muted-foreground',
-  discarded: 'bg-muted/60 text-muted-foreground/70 line-through',
-};
-
-const PLAN_STATUS_LABEL: Record<PlanStatus, string> = {
-  active: 'Active',
-  consumed: 'Consumed',
-  superseded: 'Superseded',
-  discarded: 'Discarded',
-};
-
-function PlansEmpty() {
-  return (
-    <section className="flex flex-col gap-2 rounded-lg bg-transparent p-3 ring-1 ring-border-soft/30">
-      <div className="flex items-center gap-2">
-        <span
-          aria-hidden
-          className="flex size-5 shrink-0 items-center justify-center rounded-md bg-primary/10 ring-1 ring-primary/20"
-        >
-          <ClipboardList size={11} className="text-primary" aria-hidden />
-        </span>
-        <div className="flex min-w-0 flex-1 flex-col">
-          <span className="text-2xs font-semibold uppercase tracking-[0.08em] text-foreground">
-            Plans
-          </span>
-          <span className="text-[10px] leading-tight text-muted-foreground/60">
-            Step-by-step work queued for this session
-          </span>
-        </div>
-      </div>
-      <p className="text-[11px] leading-snug text-muted-foreground/70">
-        No plans yet. Spawn a <span className="font-medium text-foreground">Plan</span> agent and
-        ask it to map the work, its output lands here, ready to feed an Implement agent.
-      </p>
-    </section>
-  );
 }

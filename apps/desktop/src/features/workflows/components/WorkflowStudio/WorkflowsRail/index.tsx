@@ -4,7 +4,7 @@ import type { Workflow, WorkflowId } from '@goodboy/types';
 import { ScrollFade } from '../../../../../shared/components/ScrollFade';
 import { PresetCard } from '../../PresetCard';
 
-interface Props {
+type Props = {
   readonly presets: ReadonlyArray<Workflow>;
   readonly activeId: WorkflowId | null;
   readonly editing: Workflow | null | 'new';
@@ -15,9 +15,9 @@ interface Props {
   readonly onNew: () => void;
   readonly onDelete: (t: Workflow) => void;
   readonly onReset: () => void;
-}
+};
 
-export function WorkflowsRail({
+export const WorkflowsRail = ({
   presets,
   activeId,
   editing,
@@ -28,7 +28,7 @@ export function WorkflowsRail({
   onNew,
   onDelete,
   onReset,
-}: Props) {
+}: Props) => {
   return (
     <aside className="flex w-72 shrink-0 flex-col">
       <div className="shrink-0 px-3 pb-2 pt-3">
@@ -60,7 +60,7 @@ export function WorkflowsRail({
             bordered
           />
         ) : (
-          <ul className="flex flex-col gap-2">
+          <ul className="flex flex-col gap-0.5">
             {presets.map((t) => (
               <PresetCard
                 key={t.id}
@@ -76,7 +76,7 @@ export function WorkflowsRail({
 
       <div className="shrink-0 px-3 pb-3 pt-1">
         {confirmReset ? (
-          <div className="flex items-center gap-1.5 rounded-lg border border-warning/30 bg-warning/10 px-2.5 py-2">
+          <div className="flex items-center gap-1.5 rounded-lg bg-warning/5 px-2.5 py-2">
             <span className="flex-1 text-2xs leading-tight text-muted-foreground">
               Restore the built-in presets? Your edits to them are overwritten. Custom presets you
               made are kept.
@@ -107,9 +107,9 @@ export function WorkflowsRail({
             type="button"
             onClick={() => setConfirmReset(true)}
             className={cn(
-              'inline-flex w-full items-center justify-center gap-1.5 rounded-md border px-2 py-1.5',
-              'border-border-soft text-2xs font-medium text-muted-foreground transition-colors',
-              'hover:border-border hover:bg-muted/40 hover:text-foreground',
+              'inline-flex w-full items-center justify-center gap-1.5 rounded-md px-2 py-1.5',
+              'text-2xs font-medium text-muted-foreground/70 transition-colors',
+              'hover:bg-muted/40 hover:text-foreground',
             )}
           >
             <RotateCcw size={11} aria-hidden /> Restore defaults
@@ -118,4 +118,4 @@ export function WorkflowsRail({
       </div>
     </aside>
   );
-}
+};

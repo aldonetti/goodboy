@@ -1,9 +1,12 @@
 import {
   WorkflowPropagator,
   PermissionEngine,
+  autoModelForRole,
   buildClaudeFlags,
   autoPopulateContext,
   buildStepPrompt,
+  extractCommentResolved,
+  extractCommentWontfix,
   extractScoutSplit,
   findReusableAgent,
   runsForWorkflowRun,
@@ -20,7 +23,6 @@ import {
   insertProviderRun,
   insertTelemetry,
   listContextSlotsForSession,
-  listOpenQuestionsForSession,
   summarizeSessionTelemetry,
   summarizeWorkspaceProviderTelemetry,
   summarizeWorkspaceTelemetry,
@@ -55,7 +57,6 @@ import type {
   WorkflowRunId,
 } from '@goodboy/types';
 import { CLI_CREDENTIAL, PROVIDER_API_KEY_ENV } from '@goodboy/types';
-import { useOpenQuestions } from '../../../features/context/components/QuestionsTab/useOpenQuestions';
 import { tauriDatabase } from '../../../shared/lib/db';
 import { invokeBudgetAlertsList, invokeBudgetRuleList } from '../../../features/budget/budget';
 import {
@@ -77,6 +78,8 @@ import {
   runTurn,
   writeAttachment,
 } from '../../../features/chat/turn';
+import { attachmentKindFor } from '../../../features/chat/attachment-kinds';
+import { clampEffort, type EffortLevel } from '../../../features/chat/utils/chat-constants';
 import { verbosityDirective } from '../../../features/settings/verbosity';
 import { detectDrift } from '../../../features/session/drift-detection';
 import {
@@ -111,16 +114,27 @@ import {
 } from '../../turn-helpers';
 import type { GetFn, SetFn } from './types';
 
-interface Input {
+type Input = {
   sessionId: SessionId;
   agentId?: AgentId;
   content: string;
   attachments?: ReadonlyArray<AttachmentInput>;
   override?: TurnProviderOverride;
   onNewAlerts?: (alerts: ReadonlyArray<BudgetAlert>) => void;
-}
+};
 
-export function sendTurn(set: SetFn, get: GetFn) {
+const EFFORT_FLAG: Readonly<Record<string, string>> = {
+  minimal: 'minimal',
+  low: 'low',
+  medium: 'medium',
+  high: 'high',
+  'extra-high': 'xhigh',
+  max: 'max',
+};
+
+const EFFORT_PROVIDERS: ReadonlySet<string> = new Set(['anthropic', 'codex']);
+
+export const sendTurn = (set: SetFn, get: GetFn) => {
   return async ({
     sessionId,
     agentId,
@@ -131,7 +145,9 @@ export function sendTurn(set: SetFn, get: GetFn) {
   }: Input): Promise<void> => {
     const before = get();
     const session = before.sessions.find((s) => s.id === sessionId);
-    if (!session) throw new Error(`session not found: ${sessionId}`);
+    if (!session) {
+      throw new Error(`session not found: ${sessionId}`);
+    }
     const workingDir = (before.sessionWorktrees[sessionId] ?? [])[0] ?? null;
     if (!workingDir) {
       throw new Error(
@@ -215,7 +231,13 @@ export function sendTurn(set: SetFn, get: GetFn) {
               fileName: a.fileName,
               dataBase64: a.dataBase64,
             });
-            return { id: a.id, kind: 'image', fileName: a.fileName, mimeType: a.mimeType, relPath };
+            return {
+              id: a.id,
+              kind: attachmentKindFor(a.mimeType),
+              fileName: a.fileName,
+              mimeType: a.mimeType,
+              relPath,
+            };
           }),
         );
       } catch (err) {
@@ -239,8 +261,6 @@ export function sendTurn(set: SetFn, get: GetFn) {
       currentDef: Step;
       groupDefs: ReadonlyArray<Step>;
     } | null = null;
-    // Capture user prompt PRE phase build, needed if parallel branch fires, so per-def
-    // prompts can be rebuilt inside runParallelBranch.
     const userPromptForPhase = resolvedPrompt;
 
     if (session.workflowRuns.length > 0) {
@@ -248,12 +268,6 @@ export function sendTurn(set: SetFn, get: GetFn) {
       set((state) => ({
         sessionPhaseRuns: { ...state.sessionPhaseRuns, [sessionId]: freshRuns },
       }));
-      // Route the turn to the step of the currently selected agent. With
-      // pre-creation, selectedAgentId is the source of truth: it's set by
-      // activateWorkflowAgent (auto-advance / CTA) or spawnAgent (retry),
-      // or the user via the sidebar. Falling back to currentStep here
-      // would mis-route follow-up turns to the next pre-created pending
-      // step instead of staying on the active agent.
       const initialRuns = before.sessionPhaseRuns[sessionId] ?? [];
       const activeAgentRow =
         freshRuns.find((r) => r.id === activeAgentId) ??
@@ -266,9 +280,6 @@ export function sendTurn(set: SetFn, get: GetFn) {
       const template = activeRun
         ? (templates.find((t) => t.id === activeRun.workflowId) ?? null)
         : null;
-      // Scope the run pool to the active agent's instance so prev-step,
-      // carry-forward and first-turn detection never read a sibling instance
-      // of the same template.
       const runAgents = activeRun ? runsForWorkflowRun(freshRuns, activeRun.id) : freshRuns;
       if (template) {
         const nextDef = template.steps.find((s) => s.id === activeAgentRow!.stepId) ?? null;
@@ -283,11 +294,6 @@ export function sendTurn(set: SetFn, get: GetFn) {
           const prevRun = prevDef
             ? (runAgents.find((r) => r.stepId === prevDef.id && r.status === 'completed') ?? null)
             : null;
-          // Carry-forward + transition event only fire on the *first* turn of a
-          // step. Subsequent iterations on the same step skip both, so the
-          // prompt isn't bloated by duplicating the previous step's summary on
-          // every message and the transcript doesn't show a phantom step
-          // transition mid-conversation.
           const isFirstTurnOfStep = !runAgents.some(
             (r) => r.stepId === nextDef.id && r.status !== 'pending',
           );
@@ -315,10 +321,6 @@ export function sendTurn(set: SetFn, get: GetFn) {
           phaseDefinition = nextDef;
           phaseWorkflowRunId = activeRun?.id ?? null;
 
-          // Detect parallel group, only when feature flag is on AND nextDef
-          // belongs to a group with >= 2 siblings. Defer prompt rebuild for parallel
-          // path: per-def prompts are built inside runParallelBranch using
-          // userPromptForPhase + phasePromptCarryForward.
           if (AGENT_FEATURES.parallelAgents) {
             const detection = detectParallelGroup(template, nextDef);
             if (detection !== null) {
@@ -355,10 +357,20 @@ export function sendTurn(set: SetFn, get: GetFn) {
       : undefined;
     const turnOverride =
       session.providerPreference.allowTurnOverride && override != null ? override : undefined;
-    const effectiveOverride = phaseOverride ?? turnOverride;
+    const agentProvider = get().agentProviderOverride[activeAgentId] ?? null;
+    const agentModelPin = get().agentModelOverride[activeAgentId] ?? null;
+    const agentOverride: TurnProviderOverride | undefined = agentProvider
+      ? { providerId: agentProvider, ...(agentModelPin != null && { model: agentModelPin }) }
+      : undefined;
+    const effectiveOverride = phaseOverride ?? turnOverride ?? agentOverride;
+
+    const routingPreference =
+      effectiveOverride === agentOverride && agentOverride !== undefined
+        ? { ...session.providerPreference, allowTurnOverride: true }
+        : session.providerPreference;
 
     const routingDecision = await resolveProviderForTurn(
-      session.providerPreference,
+      routingPreference,
       effectiveOverride,
       connectedProviders,
     );
@@ -377,10 +389,21 @@ export function sendTurn(set: SetFn, get: GetFn) {
 
     const provider: ProviderId = routingDecision.selectedProvider;
     const agentKindModel = get().agentModelOverride[activeAgentId] ?? null;
+    const turnOverrideActive = turnOverride !== undefined && effectiveOverride === turnOverride;
+    const autoStepModel =
+      phaseDefinition != null && !phaseDefinition.modelOverride
+        ? (autoModelForRole(phaseDefinition.role ?? 'custom', [provider])?.model ?? null)
+        : null;
     const model =
       phaseDefinition?.modelOverride && phaseDefinition.providerOverride === undefined
         ? phaseDefinition.modelOverride
-        : (agentKindModel ?? routingDecision.selectedModel);
+        : autoStepModel != null
+          ? autoStepModel
+          : turnOverrideActive
+            ? routingDecision.selectedModel
+            : routingDecision.fallbackUsed
+              ? routingDecision.selectedModel
+              : (agentKindModel ?? routingDecision.selectedModel);
 
     const wsBindings = get().workspaceOverrides[session.workspaceId]?.providerBindings ?? {};
     const sessBindings = get().sessionOverrides[sessionId]?.providerBindings ?? {};
@@ -405,19 +428,15 @@ export function sendTurn(set: SetFn, get: GetFn) {
     const resolvedOverride =
       session.providerPreference.allowTurnOverride && override != null ? override : undefined;
 
-    // The single-run setup (user message persist, provider run row, phase run row,
-    // session.state=running) is gated when the parallel branch will fire below.
-    // The parallel branch inserts its own phase_run rows (one per sibling) and
-    // handles user-message + session-state itself. Without this gate we'd duplicate
-    // every row. The runId allocated here is still used as a placeholder for the
-    // gated paths so types stay consistent (it is unused if parallelDispatch fires).
     const runId = crypto.randomUUID() as ProviderRunId;
     const isFirstTurn = (get().agentRunHistory[activeAgentId] ?? []).length === 0;
 
     if (parallelDispatch === null) {
       set((state) => {
         const prev = state.agentRunHistory[activeAgentId] ?? [];
-        if (prev.includes(runId)) return state;
+        if (prev.includes(runId)) {
+          return state;
+        }
         return {
           agentRunHistory: { ...state.agentRunHistory, [activeAgentId]: [...prev, runId] },
         };
@@ -456,10 +475,6 @@ export function sendTurn(set: SetFn, get: GetFn) {
 
     let resolvedAgentId: AgentId | null = null;
     if (phaseDefinition && parallelDispatch === null) {
-      // Reuse the existing Agent row for this step if one already exists.
-      // Agent-multi-turn: every turn flips the same row to running and points
-      // it at the new providerRunId, instead of inserting a fresh row per
-      // user message. New rows only appear when the user spawns a new agent.
       const runsForSession = get().sessionPhaseRuns[sessionId] ?? [];
       const scopedRuns = phaseWorkflowRunId
         ? runsForWorkflowRun(runsForSession, phaseWorkflowRunId)
@@ -557,8 +572,6 @@ export function sendTurn(set: SetFn, get: GetFn) {
       }
     }
 
-    // Parallel-agents branch, triggered iff: enableParallelAgents on + phaseTemplate active + current
-    // phase has parallelGroup with >= 2 siblings (already resolved above).
     if (parallelDispatch !== null) {
       const workspace = get().workspaces.find((w) => w.id === session.workspaceId);
       if (!workspace) {
@@ -677,13 +690,14 @@ export function sendTurn(set: SetFn, get: GetFn) {
           await updateSessionState(tauriDatabase, sessionId, errorState, now());
           applySessionUpdate(set, sessionId, errorState, activeAgentId);
         } else {
-          const doneState = turnReducer(
-            get().sessions.find((s) => s.id === sessionId)?.state ?? nextStateP,
-            {
-              kind: 'receive_event',
-              event: { kind: 'done', runId: result.runIds[0]!, at: now() },
-            },
-          );
+          const current = get().sessions.find((s) => s.id === sessionId)?.state ?? nextStateP;
+          const doneState: TurnState =
+            current.kind === 'running'
+              ? turnReducer(current, {
+                  kind: 'receive_event',
+                  event: { kind: 'done', runId: result.runIds[0]!, at: now() },
+                })
+              : { kind: 'idle', lastActivityAt: now() };
           await updateSessionState(tauriDatabase, sessionId, doneState, now());
           applySessionUpdate(set, sessionId, doneState, activeAgentId);
         }
@@ -708,14 +722,8 @@ export function sendTurn(set: SetFn, get: GetFn) {
     }
     void refreshPricingTable();
 
-    // ContextPanel acts as the Session's shared memory: prepend the serialized
-    // slots + a marker hint so the agent (a) sees what previous agents in
-    // this Session already learned, and (b) knows how to write back via
-    // <<ctx-decision>> / <<ctx-question>> markers parsed in the auto-populate
-    // step after the turn ends.
     const sharedSlots = get().sessionSlots[sessionId] ?? [];
 
-    // M1: read the agent row once here; used by M5 (provider-id check) and M3 below.
     const agentRowEarly =
       (get().sessionPhaseRuns[sessionId] ?? []).find((s) => s.id === activeAgentId) ?? null;
     const earlyAgentKind =
@@ -726,8 +734,6 @@ export function sendTurn(set: SetFn, get: GetFn) {
       resolvedPrompt = `${contextPreamble}\n\n${resolvedPrompt}`;
     }
 
-    // M5: codex/cursor have no native --resume. inject recent turn text so
-    // they keep working memory. claude skips, duplicating context wastes tokens.
     const needsTextHistory = provider === 'cursor' || provider === 'codex' || provider === 'gemini';
     if (needsTextHistory) {
       const priorTranscripts = get().transcripts[activeAgentId] ?? [];
@@ -747,7 +753,6 @@ export function sendTurn(set: SetFn, get: GetFn) {
     const verbosityHint = verbosityDirective(effectiveVerbosity);
     resolvedPrompt = `${verbosityHint}\n\n${resolvedPrompt}`;
 
-    // M4: soft-cap warning. heuristic only, exact tokenization requires wasm.
     const estimated = estimateTokens(resolvedPrompt);
     const ctxWindow = getModelContextWindow(model);
     if (ctxWindow !== null) {
@@ -755,7 +760,9 @@ export function sendTurn(set: SetFn, get: GetFn) {
       if (ratio >= 0.85) {
         const pct = Math.round(ratio * 100);
         const msg = `ctx estimate: ${estimated.toLocaleString()} / ${ctxWindow.toLocaleString()} (${pct}%). consider /compact`;
-        if (import.meta.env.DEV) console.warn(msg);
+        if (import.meta.env.DEV) {
+          console.warn(msg);
+        }
         set((state) => ({
           systemAlerts: [
             ...state.systemAlerts,
@@ -773,27 +780,34 @@ export function sendTurn(set: SetFn, get: GetFn) {
     let assistantText = '';
     let lastError: unknown = null;
     let turnWasCancelled = false;
+    let shouldAutoAdvanceWorkflow = false;
     const filesTouchedThisTurn = new Set<string>();
 
-    // M1: thread the per-agent provider session id so claude `--resume`s and
-    // keeps prior-turn context across one-shot CLI invocations.
     const resumeSessionId = agentRowEarly?.providerSessionId;
 
-    // M3: per-kind system prompt, biases planner/implementer/debugger toward
-    // their role. Only claude consumes it today; other providers ignore the
-    // arg downstream.
     const kindSystemPrompt = AGENT_KIND_DEFAULTS[earlyAgentKind].systemPrompt;
 
-    // Worktree scope guard, claude/cursor/codex all accept absolute paths
-    // in their Write/Edit tools and won't refuse to write outside cwd.
-    const scopeGuard = [
-      '[worktree-scope]',
-      `You are operating inside an isolated git worktree at: ${workingDir}`,
-      'ALL file operations (Read/Write/Edit/Bash file paths) MUST resolve inside this worktree.',
-      'NEVER write to absolute paths that exit this directory, especially not to the parent project checkout.',
-      'Prefer paths relative to your current working directory. If a user request implies editing files outside the worktree, stop and ask for explicit confirmation before touching them.',
-      '[/worktree-scope]',
-    ].join('\n');
+    const scopeWorkspace = get().workspaces.find((w) => w.id === session.workspaceId);
+    const scopeMembers = scopeWorkspace?.kind === 'composite' ? (scopeWorkspace.members ?? []) : [];
+    const scopeGuard = (
+      scopeMembers.length > 0
+        ? [
+            '[multi-repo-scope]',
+            `You are operating across ${scopeMembers.length} linked git repositories mounted under: ${workingDir}`,
+            `Each repo lives in its own subfolder: ${scopeMembers.map((m) => m.mountName).join(', ')}.`,
+            'Each subfolder is a separate git repository with its own branch. Run git commands inside the relevant subfolder, never at the container root.',
+            'ALL file operations MUST resolve inside one of these subfolders. Do NOT create files at the container root or outside it.',
+            '[/multi-repo-scope]',
+          ]
+        : [
+            '[worktree-scope]',
+            `You are operating inside an isolated git worktree at: ${workingDir}`,
+            'ALL file operations (Read/Write/Edit/Bash file paths) MUST resolve inside this worktree.',
+            'NEVER write to absolute paths that exit this directory, especially not to the parent project checkout.',
+            'Prefer paths relative to your current working directory. If a user request implies editing files outside the worktree, stop and ask for explicit confirmation before touching them.',
+            '[/worktree-scope]',
+          ]
+    ).join('\n');
     const fullSystemPrompt = kindSystemPrompt ? `${scopeGuard}\n\n${kindSystemPrompt}` : scopeGuard;
 
     if (provider !== 'anthropic') {
@@ -806,6 +820,12 @@ export function sendTurn(set: SetFn, get: GetFn) {
       void applyHeuristicTitle(set, get, sessionId, activeAgentId, content);
     }
 
+    const rawEffort = phaseDefinition?.effort ?? get().agentEffortOverride[activeAgentId] ?? null;
+    const effortFlag =
+      rawEffort && EFFORT_PROVIDERS.has(provider)
+        ? EFFORT_FLAG[clampEffort(model, rawEffort as EffortLevel)]
+        : undefined;
+
     try {
       for await (const event of runTurn({
         runId,
@@ -816,12 +836,17 @@ export function sendTurn(set: SetFn, get: GetFn) {
         binary: providerInfo?.binary,
         ...(resumeSessionId !== undefined && { resumeSessionId }),
         systemPrompt: fullSystemPrompt,
+        ...(effortFlag !== undefined && { effort: effortFlag }),
         ...(apiKeyBinding ?? {}),
         ...claudeFlags,
       })) {
         get().appendTurnEvent(activeAgentId, sessionId, event);
-        if (event.kind === 'assistant_text') assistantText += event.delta;
-        if (event.kind === 'file_edit') filesTouchedThisTurn.add(toRelPath(event.path, workingDir));
+        if (event.kind === 'assistant_text') {
+          assistantText += event.delta;
+        }
+        if (event.kind === 'file_edit') {
+          filesTouchedThisTurn.add(toRelPath(event.path, workingDir));
+        }
 
         if (provider === 'anthropic' && event.kind === 'tool_call_start') {
           const engine = new PermissionEngine();
@@ -884,7 +909,9 @@ export function sendTurn(set: SetFn, get: GetFn) {
             if (provider === 'codex') {
               return computeCodexCostUsd(event.usage, model, getCodexPriceOverride(null, model));
             }
-            if (provider === 'cursor') return computeCursorCostUsd(event.usage, model);
+            if (provider === 'cursor') {
+              return computeCursorCostUsd(event.usage, model);
+            }
             if (provider === 'gemini') {
               return computeGeminiCostUsd(event.usage, model, getGeminiPriceOverride(null, model));
             }
@@ -927,12 +954,14 @@ export function sendTurn(set: SetFn, get: GetFn) {
               providerSpendBreakdown: buildProviderSpendBreakdown(providerSummaries, budgetRules),
               budgetAlerts: freshAlerts,
             });
-            if (newAlerts.length > 0 && onNewAlerts) onNewAlerts(newAlerts);
+            if (newAlerts.length > 0 && onNewAlerts) {
+              onNewAlerts(newAlerts);
+            }
           }
         }
 
         const currentAgentState = get().agentTurnState[activeAgentId];
-        if (currentAgentState) {
+        if (currentAgentState?.kind === 'running') {
           const reduced = turnReducer(currentAgentState, { kind: 'receive_event', event });
           if (reduced !== currentAgentState) {
             const derived = applyAgentTurnState(set, sessionId, activeAgentId, reduced, now());
@@ -940,9 +969,6 @@ export function sendTurn(set: SetFn, get: GetFn) {
           }
         }
       }
-      // Stream ended without a 'done'/'error' event, provider CLI exited
-      // cleanly but didn't emit a `result` line, so the reducer never left
-      // 'running'. Force-idle so input re-enables.
       const afterAgentState = get().agentTurnState[activeAgentId];
       if (afterAgentState?.kind === 'running') {
         const idleState: TurnState = { kind: 'idle', lastActivityAt: now() };
@@ -995,10 +1021,6 @@ export function sendTurn(set: SetFn, get: GetFn) {
               };
             }
             const target = state.sessions.find((s) => s.id === sessionId);
-            // Advance the cursor of the run instance that owns the completed
-            // agent, keyed by workflowRunId. Keying by the template workflowId
-            // would advance the shared pointer for every instance of that
-            // template and skip the right one's update.
             const runId2 =
               phaseWorkflowRunId && target?.workflowRuns.some((r) => r.id === phaseWorkflowRunId)
                 ? phaseWorkflowRunId
@@ -1015,7 +1037,9 @@ export function sendTurn(set: SetFn, get: GetFn) {
             return {
               sessionPhaseRuns: { ...state.sessionPhaseRuns, [sessionId]: refreshedRuns },
               sessions: state.sessions.map((s) => {
-                if (s.id !== sessionId || !runId2) return s;
+                if (s.id !== sessionId || !runId2) {
+                  return s;
+                }
                 return {
                   ...s,
                   workflowRuns: s.workflowRuns.map((r) =>
@@ -1027,22 +1051,26 @@ export function sendTurn(set: SetFn, get: GetFn) {
           });
           void get().refreshUnreadWorkspaces();
 
-          void get().maybeAutoAdvanceWorkflow(sessionId);
+          shouldAutoAdvanceWorkflow = true;
+          if (ranKind === 'resolver') {
+            const resolvedMarker = extractCommentResolved(assistantText);
+            const wontfixMarker = extractCommentWontfix(assistantText);
+            const nextState = resolvedMarker ? 'committed' : wontfixMarker ? 'wontfix' : 'awaiting';
+            set((state) => ({
+              resolverState: { ...state.resolverState, [resolvedAgentId]: nextState },
+            }));
+            if (resolvedMarker || wontfixMarker) {
+              void get().activateNextResolver(sessionId);
+            }
+          }
         }
       } else if (resolvedAgentId && wasCancelled) {
-        // Cancelled turn, agent stays `running`. It was activated and has
-        // context; reverting to `pending` would re-surface the "force spawn"
-        // dialog. We only block workflow advancement (no auto-advance call).
         const refreshedRuns = await invokeAgentList(sessionId);
         set((state) => ({
           sessionPhaseRuns: { ...state.sessionPhaseRuns, [sessionId]: refreshedRuns },
         }));
       }
 
-      // Auto-populate ContextPanel from this turn's output: file paths come
-      // from file_edit events; <<ctx-decision>> / <<ctx-question>> markers come
-      // from the assistant text. Best-effort, slot writes failing must not
-      // mask the turn itself.
       try {
         const stateForAgentCtx = get();
         const activeAgentRow =
@@ -1050,7 +1078,9 @@ export function sendTurn(set: SetFn, get: GetFn) {
             (r) => r.id === activeAgentId,
           ) ?? null;
         const stepLookup = (() => {
-          if (!activeAgentRow?.stepId) return undefined;
+          if (!activeAgentRow?.stepId) {
+            return undefined;
+          }
           const templates = stateForAgentCtx.phaseTemplates[session.workspaceId] ?? [];
           const sess = stateForAgentCtx.sessions.find((s) => s.id === sessionId);
           const run = activeAgentRow.workflowRunId
@@ -1058,7 +1088,9 @@ export function sendTurn(set: SetFn, get: GetFn) {
             : undefined;
           const template = run ? templates.find((t) => t.id === run.workflowId) : undefined;
           const step = template?.steps.find((s) => s.id === activeAgentRow.stepId);
-          if (template && step) return { workflowId: template.id, ordinal: step.ordinal };
+          if (template && step) {
+            return { workflowId: template.id, ordinal: step.ordinal };
+          }
           return undefined;
         })();
         const result = await autoPopulateContext({
@@ -1082,18 +1114,7 @@ export function sendTurn(set: SetFn, get: GetFn) {
           }));
         }
         if (result.openQuestionsChanged) {
-          await useOpenQuestions.getState().loadQuestions(sessionId);
-          try {
-            const refreshedQs = await listOpenQuestionsForSession(tauriDatabase, sessionId, 'open');
-            set((state) => ({
-              sessionOpenQuestions: {
-                ...state.sessionOpenQuestions,
-                [sessionId]: refreshedQs,
-              },
-            }));
-          } catch {
-            // ignore: cache stays stale until next turn
-          }
+          await get().loadSessionOpenQuestions(sessionId);
         }
       } catch (e) {
         console.error('autoPopulateContext failed', e);
@@ -1153,13 +1174,14 @@ export function sendTurn(set: SetFn, get: GetFn) {
 
     if (!lastError && !turnWasCancelled && assistantText.length > 0) {
       enqueueSummarizer(set, get, sessionId, resolvedPrompt, assistantText);
-      void capturePlanFromTurn(
+      const capturedPlan = await capturePlanFromTurn(
         set,
         sessionId,
         activeAgentId,
         assistantText,
         phaseWorkflowRunId ?? undefined,
-      ).then((plan) => emitTurnNudges(set, get, sessionId, activeAgentId, assistantText, plan));
+      );
+      void emitTurnNudges(set, get, sessionId, activeAgentId, assistantText, capturedPlan);
       const driftViolations = detectDrift({
         agentKind: earlyAgentKind,
         assistantText,
@@ -1184,6 +1206,12 @@ export function sendTurn(set: SetFn, get: GetFn) {
       }
     }
 
-    if (lastError) throw lastError;
+    if (!lastError && shouldAutoAdvanceWorkflow) {
+      await get().maybeAutoAdvanceWorkflow(sessionId);
+    }
+
+    if (lastError) {
+      throw lastError;
+    }
   };
-}
+};

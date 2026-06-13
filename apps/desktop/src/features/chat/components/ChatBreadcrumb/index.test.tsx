@@ -1,16 +1,16 @@
 // @vitest-environment happy-dom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { Session } from '@goodboy/types';
 
-interface MockState {
+type MockState = {
   workspaces: ReadonlyArray<{ id: string; name: string }>;
   selectedAgentId: Record<string, string>;
   sessionPhaseRuns: Record<string, ReadonlyArray<unknown>>;
   sessionWorkflows: Record<string, ReadonlyArray<unknown>>;
   agentKindOverride: Record<string, string>;
-}
+};
 
 const { state } = vi.hoisted<{ state: MockState }>(() => ({
   state: {
@@ -62,5 +62,15 @@ describe('ChatBreadcrumb', () => {
     state.workspaces = [];
     render(<ChatBreadcrumb session={session} />);
     expect(screen.getByText('no workspace')).toBeDefined();
+  });
+
+  it('renders the workspace name as plain text, not a button', () => {
+    const spy = vi.fn();
+    window.addEventListener('goodboy:open-workspace-settings', spy);
+    render(<ChatBreadcrumb session={session} />);
+    expect(screen.queryByRole('button', { name: 'goodboy' })).toBeNull();
+    fireEvent.click(screen.getByText('goodboy'));
+    expect(spy).not.toHaveBeenCalled();
+    window.removeEventListener('goodboy:open-workspace-settings', spy);
   });
 });

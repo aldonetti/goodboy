@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import type { PrComment, PrDetail, PullRequestState, SessionId } from '@goodboy/types';
+import type { PrDetail, PullRequestState, SessionId } from '@goodboy/types';
 import { Button, Divider, EmptyState } from '@goodboy/ui';
 import { AlertCircle, GitPullRequest, Inbox, Loader2, Plus, RefreshCw } from 'lucide-react';
 import {
   buildCommentAgentArgs,
-  buildReviewChangesAgentArgs,
   type CommentAgentArgs,
+  type ResolveModelChoice,
 } from '../../../chat/spawn-from-comment';
 import { openUrl } from '../../../../shared/lib/editor';
 import { ScrollFade } from '../../../../shared/components/ScrollFade';
@@ -13,19 +13,28 @@ import { OpenSessionButton } from '../../../../shared/components/OpenSessionButt
 import { formatError } from '../../../../shared/lib/errors';
 import { useAppStore, useSessions } from '../../../../store';
 import { ghPrDetailByNumber, ghPrsForBranch } from '../../github';
+import { groupThreads, type CommentThread } from '../../comment-threads';
 import { CreatePrDialog } from './CreatePrDialog';
 import { PrActionBar, type ActionBusy } from './PrActionBar';
 import { PrChecks } from './PrChecks';
 import { PrConversation } from './PrConversation';
+import { ResolveBoard } from './ResolveBoard';
 import { PrOverview } from './PrOverview';
 import { PrSidebar, type PrSection } from './PrSidebar';
 
-interface Props {
+type Props = {
   readonly sessionId: SessionId | null;
+  readonly initialPrNumber?: number | null;
+  readonly initialThreadId?: string | null;
   readonly onClose: () => void;
-}
+};
 
-export function PrDetailPanel({ sessionId, onClose }: Props) {
+export const PrDetailPanel = ({
+  sessionId,
+  initialPrNumber = null,
+  initialThreadId = null,
+  onClose,
+}: Props) => {
   const sessions = useSessions();
   const session = sessionId ? sessions.find((s) => s.id === sessionId) : undefined;
   const github = useAppStore((s) => (sessionId ? s.sessionGithub[sessionId] : null));
@@ -47,11 +56,14 @@ export function PrDetailPanel({ sessionId, onClose }: Props) {
   const spawnAgent = useAppStore((s) => s.spawnAgent);
   const selectAgent = useAppStore((s) => s.selectAgent);
   const setCurrentSession = useAppStore((s) => s.setCurrentSession);
+  const activateNextResolver = useAppStore((s) => s.activateNextResolver);
+  const setAgentConfig = useAppStore((s) => s.setAgentConfig);
 
   const [busy, setBusy] = useState<ActionBusy>(null);
   const [mergeConfirm, setMergeConfirm] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [section, setSection] = useState<PrSection>('overview');
+  const [jumpThreadId, setJumpThreadId] = useState<string | null>(null);
   const [prs, setPrs] = useState<ReadonlyArray<PullRequestState>>([]);
   const [prsTick, setPrsTick] = useState(0);
   const [selectedNumber, setSelectedNumber] = useState<number | null>(null);
@@ -72,7 +84,9 @@ export function PrDetailPanel({ sessionId, onClose }: Props) {
 
   const fetchLocalDetail = useCallback(
     async (num: number) => {
-      if (!workspaceRoot) return;
+      if (!workspaceRoot) {
+        return;
+      }
       setLocalDetailLoading(true);
       setLocalDetailError(null);
       try {
@@ -97,6 +111,16 @@ export function PrDetailPanel({ sessionId, onClose }: Props) {
   }, [sessionId]);
 
   useEffect(() => {
+    if (initialThreadId == null) {
+      return;
+    }
+    if (initialPrNumber != null) {
+      setSelectedNumber(initialPrNumber);
+    }
+    setSection('comments');
+  }, [sessionId, initialThreadId, initialPrNumber]);
+
+  useEffect(() => {
     if (!branch || !workspaceRoot) {
       setPrs([]);
       return;
@@ -104,10 +128,14 @@ export function PrDetailPanel({ sessionId, onClose }: Props) {
     let cancelled = false;
     void ghPrsForBranch(workspaceRoot, branch, workspaceId)
       .then((list) => {
-        if (!cancelled) setPrs(list);
+        if (!cancelled) {
+          setPrs(list);
+        }
       })
       .catch(() => {
-        if (!cancelled) setPrs([]);
+        if (!cancelled) {
+          setPrs([]);
+        }
       });
     return () => {
       cancelled = true;
@@ -115,7 +143,9 @@ export function PrDetailPanel({ sessionId, onClose }: Props) {
   }, [branch, workspaceRoot, workspaceId, prsTick]);
 
   useEffect(() => {
-    if (!sessionId || !isPrimary || !activePr) return;
+    if (!sessionId || !isPrimary || !activePr) {
+      return;
+    }
     if (!github?.detail && !github?.detailLoading && !github?.detailError) {
       void refreshSessionPrDetail(sessionId);
     }
@@ -130,13 +160,19 @@ export function PrDetailPanel({ sessionId, onClose }: Props) {
   ]);
 
   useEffect(() => {
-    if (!sessionId || prs.length === 0) return;
-    if ((prs[0]?.number ?? null) === primaryNumber) return;
+    if (!sessionId || prs.length === 0) {
+      return;
+    }
+    if ((prs[0]?.number ?? null) === primaryNumber) {
+      return;
+    }
     void refreshSessionPr(sessionId, { force: true, silent: true });
   }, [sessionId, prs, primaryNumber, refreshSessionPr]);
 
   useEffect(() => {
-    if (!activePr || isPrimary) return;
+    if (!activePr || isPrimary) {
+      return;
+    }
     void fetchLocalDetail(activePr.number);
   }, [activePr, isPrimary, fetchLocalDetail]);
 
@@ -153,9 +189,14 @@ export function PrDetailPanel({ sessionId, onClose }: Props) {
   }
 
   const refreshActive = () => {
-    if (!activePr) return;
-    if (isPrimary) void refreshSessionPrDetail(sessionId, { force: true });
-    else void fetchLocalDetail(activePr.number);
+    if (!activePr) {
+      return;
+    }
+    if (isPrimary) {
+      void refreshSessionPrDetail(sessionId, { force: true });
+    } else {
+      void fetchLocalDetail(activePr.number);
+    }
   };
 
   const onMutated = () => {
@@ -163,34 +204,72 @@ export function PrDetailPanel({ sessionId, onClose }: Props) {
     refreshActive();
   };
 
-  const runResolve = async (args: CommentAgentArgs) => {
+  const spawnResolver = async (
+    args: CommentAgentArgs,
+    choice: ResolveModelChoice,
+    deferKickoff: boolean,
+  ) => {
     const agentId = await spawnAgent(sessionId, {
       name: args.name,
       model: args.model,
+      ...(args.provider !== undefined && { provider: args.provider }),
       effort: args.effort,
       initialPrompt: args.initialPrompt,
       kindOverride: args.kind,
+      ...(args.sourceThreadId !== undefined && { sourceThreadId: args.sourceThreadId }),
+      sourceCommentUrl: args.sourceCommentUrl,
+      ...(deferKickoff && { deferKickoff: true }),
     });
-    await selectAgent(sessionId, agentId);
-    await setCurrentSession(sessionId);
-    onClose();
+    await setAgentConfig(sessionId, agentId, {
+      ...(choice.provider !== undefined && { providerOverride: choice.provider }),
+      ...(choice.model !== undefined && { modelOverride: choice.model }),
+      effort: args.effort,
+    });
+    return agentId;
   };
 
-  const onSpawnFromComment = (comment: PrComment) => {
-    if (!activePr) return;
-    void runResolve(buildCommentAgentArgs(comment, activePr));
+  const onSpawnOne = (thread: CommentThread, choice: ResolveModelChoice) => {
+    if (!activePr) {
+      return;
+    }
+    void (async () => {
+      const agentId = await spawnResolver(
+        buildCommentAgentArgs(thread.head, activePr, choice, thread.replies),
+        choice,
+        false,
+      );
+      await selectAgent(sessionId, agentId);
+      await setCurrentSession(sessionId);
+      onClose();
+    })();
   };
 
-  const onSpawnFromReviewChanges = () => {
-    if (!activePr) return;
-    const open = (detail?.comments ?? []).filter(
-      (c) => c.source === 'review' && c.resolved === false,
-    );
-    void runResolve(buildReviewChangesAgentArgs(activePr, open));
+  const onSpawnBatch = (
+    batch: ReadonlyArray<CommentThread>,
+    choiceById: Readonly<Record<string, ResolveModelChoice>>,
+  ) => {
+    if (!activePr || batch.length === 0) {
+      return;
+    }
+    void (async () => {
+      for (const t of batch) {
+        const choice = choiceById[t.head.id] ?? {};
+        await spawnResolver(
+          buildCommentAgentArgs(t.head, activePr, choice, t.replies),
+          choice,
+          true,
+        );
+      }
+      await activateNextResolver(sessionId);
+      await setCurrentSession(sessionId);
+      onClose();
+    })();
   };
 
   const run = async (kind: Exclude<ActionBusy, null>, fn: () => Promise<void>) => {
-    if (busy) return;
+    if (busy) {
+      return;
+    }
     setBusy(kind);
     try {
       await fn();
@@ -204,7 +283,9 @@ export function PrDetailPanel({ sessionId, onClose }: Props) {
   };
 
   const onAddReviewers = (logins: ReadonlyArray<string>) => {
-    if (!activePr) return;
+    if (!activePr) {
+      return;
+    }
     void (async () => {
       try {
         await requestReview(sessionId, activePr.number, logins);
@@ -304,14 +385,24 @@ export function PrDetailPanel({ sessionId, onClose }: Props) {
               detail={detail}
               onRetry={refreshActive}
             >
-              {section === 'comments' ? (
+              {section === 'resolve' ? (
+                <ResolveBoard
+                  threads={groupThreads(detail?.comments ?? []).filter(
+                    (t) => t.head.source === 'review' && t.head.resolved === false,
+                  )}
+                  onSpawnOne={onSpawnOne}
+                  onSpawnBatch={onSpawnBatch}
+                  onOpenThread={(threadId) => {
+                    setJumpThreadId(threadId);
+                    setSection('comments');
+                  }}
+                />
+              ) : section === 'comments' ? (
                 <PrConversation
                   comments={detail?.comments ?? []}
                   pr={activePr}
-                  changesRequested={activePr.reviewDecision === 'changes_requested'}
+                  scrollToThreadId={jumpThreadId ?? initialThreadId}
                   onOpenUrl={(u) => void openUrl(u)}
-                  onSpawnFromComment={onSpawnFromComment}
-                  onSpawnFromReviewChanges={onSpawnFromReviewChanges}
                 />
               ) : (
                 <PrChecks
@@ -336,7 +427,7 @@ export function PrDetailPanel({ sessionId, onClose }: Props) {
       ) : null}
     </div>
   );
-}
+};
 
 function SectionBody({
   detail,

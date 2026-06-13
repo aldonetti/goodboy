@@ -30,7 +30,11 @@ import {
   filterEventsByRunId,
   reduceTranscript,
 } from '../../utils/transcript-items';
+import { clusterOperations } from '../../utils/cluster-operations';
+import { classifyThinkingContext } from '../../utils/thinking-context';
+import { ThinkingIndicator } from '../ThinkingIndicator';
 import { TranscriptCard } from '../TranscriptCards';
+import { OperationsCluster } from '../OperationsCluster';
 import { AuthRequiredCallout } from '../AuthRequiredCallout';
 import { ChatBreadcrumb } from '../ChatBreadcrumb';
 import { ChatInput } from '../ChatInput';
@@ -43,13 +47,10 @@ import {
 import { DiffViewerDialog } from '../../../../features/permissions/components/DiffViewerDialog';
 import { worktreeDiff } from '../../../../features/worktree/worktree';
 
-interface ChatViewProps {
+type ChatViewProps = {
   session: Session;
-  onRequestEnd?: () => void;
-  // Keep-alive aware. False when this instance is mounted but hidden behind
-  // another session's view, used to skip background DB fetches.
   isActive?: boolean;
-}
+};
 
 const PIN_TOLERANCE_PX = 32;
 const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled']);
@@ -65,13 +66,17 @@ function useScrollPin(deps: ReadonlyArray<unknown>, resetKey?: unknown) {
 
   useEffect(() => {
     const el = scrollerRef.current;
-    if (!el || !pinned) return;
+    if (!el || !pinned) {
+      return;
+    }
     el.scrollTop = el.scrollHeight;
   }, [pinned, ...deps]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onScroll = () => {
     const el = scrollerRef.current;
-    if (!el) return;
+    if (!el) {
+      return;
+    }
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     setPinned(distance < PIN_TOLERANCE_PX);
     setAtTop(el.scrollTop < PIN_TOLERANCE_PX);
@@ -80,14 +85,14 @@ function useScrollPin(deps: ReadonlyArray<unknown>, resetKey?: unknown) {
   return { scrollerRef, pinned, atTop, onScroll };
 }
 
-interface ColumnProps {
+type ColumnProps = {
   runId: ProviderRunId;
   index: number;
   events: ReturnType<typeof useTranscript>;
   workingDir: string | null;
   onRefreshAuth: () => void;
   onOpenDiff: (filePath: string) => void;
-}
+};
 
 function ParallelColumn({
   runId,
@@ -128,7 +133,7 @@ function ParallelColumn({
             </ul>
           )}
         </div>
-        {!pinned ? (
+        {!pinned && (
           <button
             type="button"
             aria-label="jump to latest"
@@ -141,7 +146,7 @@ function ParallelColumn({
           >
             <ArrowDown size={14} aria-hidden />
           </button>
-        ) : null}
+        )}
       </div>
     </div>
   );
@@ -149,18 +154,26 @@ function ParallelColumn({
 
 function dayKey(iso: string): string {
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return 'unknown';
+  if (Number.isNaN(d.getTime())) {
+    return 'unknown';
+  }
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 }
 
 function formatDayLabel(iso: string): string {
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
+  if (Number.isNaN(d.getTime())) {
+    return '';
+  }
   const now = new Date();
   const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diffDays = Math.round((startOf(now) - startOf(d)) / 86_400_000);
-  if (diffDays === 0) return 'today';
-  if (diffDays === 1) return 'yesterday';
+  if (diffDays === 0) {
+    return 'today';
+  }
+  if (diffDays === 1) {
+    return 'yesterday';
+  }
   if (diffDays > 0 && diffDays < 7) {
     return d.toLocaleDateString(undefined, { weekday: 'long' }).toLowerCase();
   }
@@ -188,37 +201,12 @@ function TranscriptSkeleton() {
   );
 }
 
-function ThinkingIndicator() {
-  return (
-    <div
-      role="status"
-      aria-label="claude is thinking"
-      className="flex w-fit items-center gap-1.5 px-1 py-0.5 text-2xs italic text-muted-foreground/80"
-    >
-      <span className="flex gap-0.5">
-        <span className="h-1 w-1 animate-pulse rounded-full bg-muted-foreground/70 [animation-delay:0ms]" />
-        <span className="h-1 w-1 animate-pulse rounded-full bg-muted-foreground/70 [animation-delay:150ms]" />
-        <span className="h-1 w-1 animate-pulse rounded-full bg-muted-foreground/70 [animation-delay:300ms]" />
-      </span>
-      thinking
-    </div>
-  );
-}
-
-export function ChatView({ session, isActive = true }: ChatViewProps) {
+export const ChatView = ({ session, isActive = true }: ChatViewProps) => {
   const selectedAgentId = useAppStore(
     (s) => s.selectedAgentId[session.id] ?? null,
   ) as AgentId | null;
   const events = useTranscript(selectedAgentId);
   const items = useMemo(() => reduceTranscript(events), [events]);
-  // Defer the heavy transcript list so React 18 can paint header / input /
-  // empty shell first on session switch and treat the card list as low-priority.
-  // Pairs with React.memo on TranscriptCard, together they make session swaps
-  // feel instant even with hundreds of turns in history.
-  // Tag the deferred value with its agent id: useDeferredValue keeps returning
-  // the previous agent's array for a render or more after a switch, without
-  // the tag the list below would paint the wrong agent's transcript. While it
-  // lags (`transcriptStale`) we render the skeleton instead.
   const taggedItems = useMemo(
     () => ({ agentId: selectedAgentId, items }),
     [selectedAgentId, items],
@@ -226,6 +214,7 @@ export function ChatView({ session, isActive = true }: ChatViewProps) {
   const deferredTagged = useDeferredValue(taggedItems);
   const transcriptStale = deferredTagged.agentId !== selectedAgentId;
   const deferredItems = deferredTagged.items;
+  const rows = useMemo(() => clusterOperations(deferredItems), [deferredItems]);
   const loading = useSessionLoading(session.id);
   const transcriptCached = useAppStore((s) =>
     selectedAgentId ? s.transcripts[selectedAgentId] !== undefined : true,
@@ -245,21 +234,20 @@ export function ChatView({ session, isActive = true }: ChatViewProps) {
       : null,
   );
 
-  // Lazy transcript load: only fires when this view is the active one. With
-  // keep-alive, hidden ChatView instances stay mounted but must not preload
-  // transcripts in the background, that would defeat the lazy DB savings.
   useEffect(() => {
-    if (!isActive || !selectedAgentId || transcriptCached) return;
+    if (!isActive || !selectedAgentId || transcriptCached) {
+      return;
+    }
     void selectAgent(session.id, selectedAgentId);
   }, [isActive, selectedAgentId, transcriptCached, selectAgent, session.id]);
 
-  // Passive viewed-stamping: covers cases where the user watches an agent
-  // finish in place, or revisits a session whose transcript is already cached.
-  // selectAgent only fires on click/load, missing those two paths.
   useEffect(() => {
-    if (!isActive || !selectedAgentId || !selectedAgentLastFinishedAt) return;
-    if (selectedAgentLastViewedAt && selectedAgentLastViewedAt >= selectedAgentLastFinishedAt)
+    if (!isActive || !selectedAgentId || !selectedAgentLastFinishedAt) {
       return;
+    }
+    if (selectedAgentLastViewedAt && selectedAgentLastViewedAt >= selectedAgentLastFinishedAt) {
+      return;
+    }
     void markAgentViewed(session.id, selectedAgentId);
   }, [
     isActive,
@@ -273,9 +261,6 @@ export function ChatView({ session, isActive = true }: ChatViewProps) {
   const worktreePath = useAppStore((s) => (s.sessionWorktrees[session.id] ?? [])[0] ?? null);
   const authResults = useAppStore((s) => s.authResults);
   const refreshProviders = useAppStore((s) => s.refreshProviders);
-  // Subscribe only to the flag we need, `s.settings` is a wide map and any
-  // setting write re-renders the whole chat view (and its transcript) if we
-  // pull the entire object.
   const flagOn = useAppStore((s) => s.settings['experimental.enable_parallel_agents'] === 'true');
   const { scrollerRef, pinned, atTop, onScroll } = useScrollPin([deferredItems], selectedAgentId);
 
@@ -290,8 +275,14 @@ export function ChatView({ session, isActive = true }: ChatViewProps) {
   const agentKind = agentState?.kind ?? session.state.kind;
   const isEnded = agentKind === 'ended';
   const lastItem = items[items.length - 1];
+  const lastRow = rows[rows.length - 1];
+  const lastClusterRunning =
+    lastRow?.kind === 'operations' && lastRow.items.some((i) => i.kind === 'tool_call' && !i.ended);
   const isThinking =
-    agentKind === 'running' && (lastItem?.kind ?? 'user_text') !== 'assistant_text';
+    agentKind === 'running' &&
+    (lastItem?.kind ?? 'user_text') !== 'assistant_text' &&
+    !lastClusterRunning;
+  const thinkingContext = useMemo(() => classifyThinkingContext({ lastItem }), [lastItem]);
 
   const parallelRunIds = useMemo<ReadonlyArray<ProviderRunId>>(
     () => (flagOn ? detectParallelRunIds(events) : []),
@@ -304,7 +295,9 @@ export function ChatView({ session, isActive = true }: ChatViewProps) {
   const resolveMergeConflicts = useAppStore((s) => s.resolveMergeConflicts);
 
   const allParallelTerminal = useMemo(() => {
-    if (parallelRunIds.length === 0) return false;
+    if (parallelRunIds.length === 0) {
+      return false;
+    }
     return parallelRunIds.every((rid) => {
       const run = phaseRuns.find((r) => r.runId === rid);
       return run ? TERMINAL_STATUSES.has(run.status) : false;
@@ -326,7 +319,6 @@ export function ChatView({ session, isActive = true }: ChatViewProps) {
     [worktreePath],
   );
 
-  // Stable refs so React.memo on TranscriptCard short-circuits identity checks.
   const handleOpenDiff = useCallback((filePath: string) => {
     setDiffJumpFile(filePath);
   }, []);
@@ -334,9 +326,6 @@ export function ChatView({ session, isActive = true }: ChatViewProps) {
     void refreshProviders();
   }, [refreshProviders]);
 
-  // Derive MergeConflict[] from store, populated by parallel-turn scheduler
-  // when manual resolution is required. Cast FileConflict to MergeConflict:
-  // both have {file, runIds}, the shapes are structurally identical.
   const mergeConflicts = useMemo<ReadonlyArray<MergeConflict>>(
     () => rawMergeConflicts as ReadonlyArray<MergeConflict>,
     [rawMergeConflicts],
@@ -351,7 +340,9 @@ export function ChatView({ session, isActive = true }: ChatViewProps) {
       }
     }
     for (const run of phaseRuns) {
-      if (!run.runId) continue;
+      if (!run.runId) {
+        continue;
+      }
       const stepName = run.stepId ? stepNameById.get(run.stepId) : undefined;
       map.set(run.runId as ProviderRunId, {
         agentName: run.name,
@@ -374,10 +365,11 @@ export function ChatView({ session, isActive = true }: ChatViewProps) {
   );
 
   const onMergeResolve = (picks: Record<string, MergeResolution>) => {
-    // Filter out SKIP_SENTINEL picks, those files stay unresolved (winner's version kept).
     const resolvedPicks: Record<string, string> = {};
     for (const [file, pick] of Object.entries(picks)) {
-      if (pick !== '__skip__') resolvedPicks[file] = pick;
+      if (pick !== '__skip__') {
+        resolvedPicks[file] = pick;
+      }
     }
     void resolveMergeConflicts(session.id, resolvedPicks, terminalRunStatuses);
     setMergeDialogOpen(false);
@@ -495,32 +487,18 @@ export function ChatView({ session, isActive = true }: ChatViewProps) {
               aria-relevant="additions"
             >
               {(() => {
-                const toolishKinds = new Set([
-                  'tool_call',
-                  'file_edit',
-                  'skill_invocation',
-                  'permission_request',
-                  'permission_decision',
-                  'usage',
-                ]);
                 let lastDay: string | null = null;
-                return deferredItems.map((item, idx) => {
-                  const prev = idx > 0 ? (deferredItems[idx - 1] ?? null) : null;
-                  const tightToTool =
-                    prev !== null &&
-                    toolishKinds.has(item.kind) &&
-                    (toolishKinds.has(prev.kind) || prev.kind === 'assistant_text');
+                return rows.map((row, idx) => {
                   const node: React.ReactNode[] = [];
                   let isTurnBreak = false;
-                  if (item.kind === 'user_text') {
-                    const day = dayKey(item.at);
+                  if (row.kind === 'item' && row.item.kind === 'user_text') {
+                    const at = row.item.at;
+                    const day = dayKey(at);
                     const dayChanged = day !== lastDay;
-                    // Divider marks the boundary between turns; on a day change
-                    // the date pill already separates them, so skip it there.
                     if (idx > 0 && !dayChanged) {
                       isTurnBreak = true;
                       node.push(
-                        <li key={`turn-${item.key}`} className="my-2.5">
+                        <li key={`turn-${row.key}`} className="my-2.5">
                           <Divider />
                         </li>,
                       );
@@ -529,39 +507,41 @@ export function ChatView({ session, isActive = true }: ChatViewProps) {
                       node.push(
                         <li key={`day-${day}-${idx}`} className="my-2.5 flex justify-center">
                           <span className="rounded-full border border-border-soft bg-background px-2 py-0.5 text-2xs uppercase tracking-wide text-muted-foreground">
-                            {formatDayLabel(item.at)}
+                            {formatDayLabel(at)}
                           </span>
                         </li>,
                       );
                       lastDay = day;
                     }
                   }
-                  const itemSpacing = (() => {
-                    if (tightToTool) return 'mt-0.5';
-                    if (idx === 0) return '';
-                    if (isTurnBreak) return '';
-                    return 'mt-2.5';
-                  })();
+                  const itemSpacing = idx === 0 || isTurnBreak ? '' : 'mt-2.5';
                   node.push(
                     <li
-                      key={item.key}
+                      key={row.key}
                       className={cn(
                         itemSpacing,
-                        // Browser-native virtualization: skip layout/paint of
-                        // off-screen cards. Intrinsic size keeps the scroll bar
-                        // accurate (avg card ~80px). With 100+ turns, scroll
-                        // and switch stay smooth without a virtualizer dep.
-                        '[content-visibility:auto] [contain-intrinsic-size:80px]',
+                        '[content-visibility:auto] [contain-intrinsic-size:auto_80px]',
                       )}
                     >
-                      <TranscriptCard
-                        item={item}
-                        sessionId={session.id}
-                        agentId={selectedAgentId}
-                        workingDir={worktreePath}
-                        onRefreshAuth={handleRefreshAuth}
-                        onOpenDiff={handleOpenDiff}
-                      />
+                      {row.kind === 'operations' ? (
+                        <OperationsCluster
+                          items={row.items}
+                          sessionId={session.id}
+                          agentId={selectedAgentId}
+                          workingDir={worktreePath}
+                          onRefreshAuth={handleRefreshAuth}
+                          onOpenDiff={handleOpenDiff}
+                        />
+                      ) : (
+                        <TranscriptCard
+                          item={row.item}
+                          sessionId={session.id}
+                          agentId={selectedAgentId}
+                          workingDir={worktreePath}
+                          onRefreshAuth={handleRefreshAuth}
+                          onOpenDiff={handleOpenDiff}
+                        />
+                      )}
                     </li>,
                   );
                   return node;
@@ -569,13 +549,13 @@ export function ChatView({ session, isActive = true }: ChatViewProps) {
               })()}
               {isThinking ? (
                 <li className="mt-2.5">
-                  <ThinkingIndicator />
+                  <ThinkingIndicator context={thinkingContext} />
                 </li>
               ) : null}
             </ul>
           )}
         </div>
-        {!pinned ? (
+        {!pinned && (
           <button
             type="button"
             aria-label="jump to latest"
@@ -588,7 +568,7 @@ export function ChatView({ session, isActive = true }: ChatViewProps) {
           >
             <ArrowDown size={14} aria-hidden />
           </button>
-        ) : null}
+        )}
       </div>
       {isEnded ? (
         <div className="border-t border-border px-4 py-3 text-xs text-muted-foreground">
@@ -612,13 +592,13 @@ export function ChatView({ session, isActive = true }: ChatViewProps) {
       />
     </div>
   );
-}
+};
 
-interface ChatEmptyStateProps {
+type ChatEmptyStateProps = {
   selectedAgentId: AgentId | null;
   phaseRuns: ReadonlyArray<import('@goodboy/types').Agent>;
   hasWorkflow: boolean;
-}
+};
 
 function ChatEmptyState({ selectedAgentId, phaseRuns, hasWorkflow }: ChatEmptyStateProps) {
   const agentKindOverride = useAppStore((s) => s.agentKindOverride);
@@ -627,14 +607,22 @@ function ChatEmptyState({ selectedAgentId, phaseRuns, hasWorkflow }: ChatEmptySt
     [selectedAgentId, phaseRuns],
   );
   const selectedKind = useMemo(() => {
-    if (!selectedAgent) return null;
+    if (!selectedAgent) {
+      return null;
+    }
     return agentKindOverride[selectedAgent.id] ?? inferAgentKindFromName(selectedAgent.name);
   }, [selectedAgent, agentKindOverride]);
 
   const scenario = useMemo<EmptyScenario>(() => {
-    if (selectedAgent && selectedKind) return 'agent_focus';
-    if (phaseRuns.length > 0) return 'pick_agent';
-    if (hasWorkflow) return 'workflow_no_agent';
+    if (selectedAgent && selectedKind) {
+      return 'agent_focus';
+    }
+    if (phaseRuns.length > 0) {
+      return 'pick_agent';
+    }
+    if (hasWorkflow) {
+      return 'workflow_no_agent';
+    }
     return 'fresh';
   }, [selectedAgent, selectedKind, phaseRuns.length, hasWorkflow]);
 
@@ -745,14 +733,10 @@ function MaskedDog({ image, className }: { image: string; className?: string }) 
 
 type EmptyScenario = 'fresh' | 'workflow_no_agent' | 'pick_agent' | 'agent_focus';
 
-interface KindVisual {
-  /** Pre-processed dog silhouette (white on transparent). Applied via CSS
-   *  mask-image so the body fills with the role tint colour. Resolver has no
-   *  portrait and falls back to the shared DogMascot. */
+type KindVisual = {
   image: string | null;
-  /** Tailwind background colour applied to the masked silhouette. */
   tint: string;
-}
+};
 
 const KIND_ICON: Record<AgentKindLabel, KindVisual> = {
   generic: {
@@ -793,9 +777,9 @@ const KIND_ICON: Record<AgentKindLabel, KindVisual> = {
   },
 };
 
-interface EmptyCopy {
+type EmptyCopy = {
   eyebrow: string;
   title: string;
   body: string;
   hints: ReadonlyArray<string>;
-}
+};

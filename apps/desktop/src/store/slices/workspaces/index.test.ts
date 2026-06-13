@@ -1,20 +1,4 @@
 // @vitest-environment happy-dom
-//
-// Monolithic contract test for the Zustand store at ./store.ts.
-//
-// Goal: lock the public surface (state shape + actions + selectors) before
-// phase 4 splits this monolith into slice packages. If a test reveals a real
-// bug, fix the store, not the test.
-//
-// Scope per domain: each describe block exercises one logical area. Every
-// action gets at least one happy-path test, selectors get a set-state +
-// read test. Action sequences span multiple turns when behavior is
-// stateful (sidebar filters, agent drafts, system alerts).
-//
-// Mocks: this file mirrors the mock layout used in store.permissions.test.ts
-// and store.workspace-switch.test.ts. The Tauri `invoke` and the @goodboy/db
-// surface are mocked broadly so the store boots in a synchronous, in-memory
-// environment.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -47,8 +31,6 @@ import type {
   WorkspaceScript,
   WorkspaceScriptId,
 } from '@goodboy/types';
-
-// ─── module mocks (must precede store import) ─────────────────────────────
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(async () => null),
@@ -120,6 +102,7 @@ vi.mock('@goodboy/db', () => ({
   unarchiveSession: vi.fn(async () => undefined),
   updateSessionConfig: vi.fn(async () => undefined),
   updateAgentConfig: vi.fn(async () => undefined),
+  updateAgentStatus: vi.fn(async () => undefined),
   summarizeSessionTelemetry: vi.fn(async () => null),
   summarizeWorkspaceTelemetry: vi.fn(async () => null),
   summarizeWorkspaceProviderTelemetry: vi.fn(async () => []),
@@ -127,7 +110,6 @@ vi.mock('@goodboy/db', () => ({
   updateSessionPermissionMode: vi.fn(async () => undefined),
   updateSessionAutoRun: vi.fn(async () => undefined),
   updateSessionTitleUserEdited: vi.fn(async () => undefined),
-  updateSessionUserStatus: vi.fn(async () => undefined),
   updateSessionState: vi.fn(async () => undefined),
   attachWorkflowToSession: vi.fn(async () => undefined),
   detachWorkflowFromSession: vi.fn(async () => undefined),
@@ -155,6 +137,7 @@ vi.mock('@goodboy/db', () => ({
   deleteWorkspaceIntegration: deleteWorkspaceIntegrationSpy,
   insertOpenQuestion: vi.fn(async () => undefined),
   markOpenQuestionsResolvedByText: vi.fn(async () => 0),
+  listResolvedQuestionTextsForSession: vi.fn(async () => []),
   insertTurnEvent: vi.fn(async () => undefined),
   getGithubPrCache: vi.fn(async () => null),
   upsertGithubPrCache: vi.fn(async () => undefined),
@@ -175,9 +158,13 @@ vi.mock('../../../features/onboarding/onboarding-store', () => ({
   hydrateOnboardingFromDb: vi.fn(async () => undefined),
 }));
 
+const cancelTurnSpy = vi.fn(async () => undefined);
+const listLiveRunIdsSpy = vi.fn(async () => new Set<string>());
+
 vi.mock('../../../features/chat/turn', () => ({
   runTurn: vi.fn(),
-  cancelTurn: vi.fn(async () => undefined),
+  cancelTurn: cancelTurnSpy,
+  listLiveRunIds: listLiveRunIdsSpy,
   writeAttachment: vi.fn(async () => 'rel/path'),
   encodeAuthRequiredMessage: () => '',
   isAuthErrorMessage: () => false,
@@ -257,6 +244,8 @@ vi.mock('../../../features/workflows/workflows', () => ({
   invokeWorkflowList: invokeWorkflowListSpy,
   invokeWorkflowUpsert: invokeWorkflowUpsertSpy,
   invokeWorkflowDelete: invokeWorkflowDeleteSpy,
+  invokeWorkflowsForSession: vi.fn(async () => [] as ReadonlyArray<Workflow>),
+  invokeStepDefList: vi.fn(async () => []),
   invokeAgentList: invokeAgentListSpy,
   invokeAgentInsert: invokeAgentInsertSpy,
   invokeAgentUpdateStatus: invokeAgentUpdateStatusSpy,
@@ -327,9 +316,6 @@ vi.mock('../../../features/github/github', () => ({
 }));
 
 vi.mock('@goodboy/core', async (importOriginal) => {
-  // Some helpers (parseSlashCommand, buildClaudeFlags, turnReducer, etc.) are
-  // pure functions we want to exercise normally. The github helpers reach into
-  // the runner so they're stubbed.
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
@@ -366,8 +352,6 @@ vi.mock('../../../features/settings/config-export', () => ({
   importConfigFromFile: vi.fn(async () => null),
 }));
 
-// ─── fixtures ────────────────────────────────────────────────────────────
-
 const WS_ID = 'workspace-1' as WorkspaceId;
 const WS_ID_2 = 'workspace-2' as WorkspaceId;
 const SESSION_ID = 'session-1' as SessionId;
@@ -402,7 +386,6 @@ function buildSession(overrides: Partial<Session> = {}): Session {
     autoRun: false,
     titleUserEdited: false,
     workflowRuns: [],
-    userStatus: 'wip',
     createdAt: NOW,
     updatedAt: NOW,
     ...overrides,
@@ -434,8 +417,6 @@ function buildPlan(overrides: Partial<PlanWithCount> = {}): PlanWithCount {
   };
 }
 
-// ─── store reset helper ──────────────────────────────────────────────────
-
 async function getStore() {
   const mod = await import('../../store');
   return mod.useAppStore;
@@ -446,7 +427,6 @@ let resetState: Record<string, unknown> | null = null;
 describe('store contract', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
-    // Restore the canonical default mock returns each test owns.
     invokeBudgetRuleListSpy.mockResolvedValue([]);
     invokeBudgetAlertsListSpy.mockResolvedValue([]);
     invokeSessionBudgetGetSpy.mockResolvedValue(null);
@@ -465,8 +445,6 @@ describe('store contract', () => {
 
     const store = await getStore();
     if (!resetState) {
-      // Snapshot the pristine state on first run so all subsequent tests can
-      // restore deterministically. Actions are kept (they reference set/get).
       const snap = store.getState();
       resetState = {
         workspaces: [],
@@ -476,7 +454,6 @@ describe('store contract', () => {
         sessions: [],
         archivedSessions: {},
         currentSessionId: null,
-        pendingWorkspaceSwitch: null,
         settings: {},
         sessionSummary: null,
         providerStatus: null,
@@ -585,6 +562,54 @@ describe('store contract', () => {
       await expect(store.getState().deleteWorkspace(WS_ID)).rejects.toThrow(/workspace not found/);
     });
 
+    it('setCurrentWorkspace recovers an orphaned running session+agent left over after a reload', async () => {
+      const store = await getStore();
+      const db = await import('@goodboy/db');
+      const turn = await import('../../../features/chat/turn');
+      vi.mocked(db.listSessionsForWorkspace).mockResolvedValueOnce([
+        buildSession({ state: { kind: 'running', runId: RUN_ID, startedAt: NOW } }),
+        buildSession({ id: SESSION_ID_2 }),
+      ]);
+      vi.mocked(db.listAgentsForSessions).mockResolvedValueOnce(
+        new Map([[SESSION_ID, [buildAgent({ id: AGENT_ID, status: 'running', runId: RUN_ID })]]]),
+      );
+      vi.mocked(turn.listLiveRunIds).mockResolvedValueOnce(new Set([RUN_ID as string]));
+      store.setState({ workspaces: [buildWorkspace()] });
+
+      await store.getState().setCurrentWorkspace(WS_ID);
+
+      const orphan = store.getState().sessions.find((s) => s.id === SESSION_ID);
+      expect(orphan?.state.kind).toBe('idle');
+      expect(store.getState().sessionPhaseRuns[SESSION_ID]?.[0]?.status).toBe('pending');
+      expect(turn.cancelTurn).toHaveBeenCalledWith(RUN_ID);
+      expect(db.updateAgentStatus).toHaveBeenCalledWith(expect.anything(), AGENT_ID, {
+        status: 'pending',
+      });
+    });
+
+    it('setCurrentWorkspace clears a dead running agent without cancelling (backend already gone)', async () => {
+      const store = await getStore();
+      const db = await import('@goodboy/db');
+      const turn = await import('../../../features/chat/turn');
+      vi.mocked(db.listSessionsForWorkspace).mockResolvedValueOnce([
+        buildSession({ state: { kind: 'running', runId: RUN_ID, startedAt: NOW } }),
+        buildSession({ id: SESSION_ID_2 }),
+      ]);
+      vi.mocked(db.listAgentsForSessions).mockResolvedValueOnce(
+        new Map([[SESSION_ID, [buildAgent({ id: AGENT_ID, status: 'running', runId: RUN_ID })]]]),
+      );
+      vi.mocked(turn.listLiveRunIds).mockResolvedValueOnce(new Set<string>());
+      store.setState({ workspaces: [buildWorkspace()] });
+
+      await store.getState().setCurrentWorkspace(WS_ID);
+
+      expect(store.getState().sessionPhaseRuns[SESSION_ID]?.[0]?.status).toBe('pending');
+      expect(turn.cancelTurn).not.toHaveBeenCalled();
+      expect(db.updateAgentStatus).toHaveBeenCalledWith(expect.anything(), AGENT_ID, {
+        status: 'pending',
+      });
+    });
+
     it('setCurrentWorkspace(null) clears the active workspace and resets workspaceSummary etc.', async () => {
       const store = await getStore();
       store.setState({
@@ -596,71 +621,6 @@ describe('store contract', () => {
       const s = store.getState();
       expect(s.currentWorkspaceId).toBeNull();
       expect(s.providerSpendBreakdown).toEqual([]);
-    });
-
-    it('requestWorkspaceSwitch switches immediately when no agent is running', async () => {
-      const store = await getStore();
-      store.setState({
-        workspaces: [buildWorkspace(), buildWorkspace({ id: WS_ID_2, name: 'ws2' })],
-        currentWorkspaceId: WS_ID,
-        sessions: [buildSession()],
-      });
-      const spy = vi.fn(async () => undefined);
-      const real = store.getState().setCurrentWorkspace;
-      store.setState({ setCurrentWorkspace: spy } as never);
-      try {
-        await store.getState().requestWorkspaceSwitch(WS_ID_2);
-        expect(spy).toHaveBeenCalledWith(WS_ID_2);
-        expect(store.getState().pendingWorkspaceSwitch).toBeNull();
-      } finally {
-        store.setState({ setCurrentWorkspace: real } as never);
-      }
-    });
-
-    it('requestWorkspaceSwitch defers and records the target when an agent is running', async () => {
-      const store = await getStore();
-      store.setState({
-        workspaces: [buildWorkspace(), buildWorkspace({ id: WS_ID_2, name: 'ws2' })],
-        currentWorkspaceId: WS_ID,
-        sessions: [buildSession({ state: { kind: 'running', runId: RUN_ID, startedAt: NOW } })],
-      });
-      await store.getState().requestWorkspaceSwitch(WS_ID_2);
-      const s = store.getState();
-      expect(s.currentWorkspaceId).toBe(WS_ID);
-      expect(s.pendingWorkspaceSwitch).toEqual({ targetId: WS_ID_2 });
-    });
-
-    it('confirmWorkspaceSwitch clears the pending switch and delegates to the target', async () => {
-      const store = await getStore();
-      store.setState({
-        workspaces: [buildWorkspace(), buildWorkspace({ id: WS_ID_2, name: 'ws2' })],
-        currentWorkspaceId: WS_ID,
-        sessions: [buildSession({ state: { kind: 'running', runId: RUN_ID, startedAt: NOW } })],
-        pendingWorkspaceSwitch: { targetId: WS_ID_2 },
-      });
-      const spy = vi.fn(async () => undefined);
-      const real = store.getState().setCurrentWorkspace;
-      store.setState({ setCurrentWorkspace: spy } as never);
-      try {
-        await store.getState().confirmWorkspaceSwitch();
-        expect(store.getState().pendingWorkspaceSwitch).toBeNull();
-        expect(spy).toHaveBeenCalledWith(WS_ID_2);
-      } finally {
-        store.setState({ setCurrentWorkspace: real } as never);
-      }
-    });
-
-    it('cancelWorkspaceSwitch drops the pending switch and stays put', async () => {
-      const store = await getStore();
-      store.setState({
-        workspaces: [buildWorkspace(), buildWorkspace({ id: WS_ID_2, name: 'ws2' })],
-        currentWorkspaceId: WS_ID,
-        pendingWorkspaceSwitch: { targetId: WS_ID_2 },
-      });
-      store.getState().cancelWorkspaceSwitch();
-      const s = store.getState();
-      expect(s.currentWorkspaceId).toBe(WS_ID);
-      expect(s.pendingWorkspaceSwitch).toBeNull();
     });
   });
 });

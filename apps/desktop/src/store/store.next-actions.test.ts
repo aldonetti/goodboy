@@ -111,6 +111,7 @@ vi.mock('@goodboy/db', () => ({
   upsertContextSlot: vi.fn(),
   insertOpenQuestion: vi.fn(async () => undefined),
   markOpenQuestionsResolvedByText: vi.fn(async () => 0),
+  listResolvedQuestionTextsForSession: vi.fn(async () => []),
   insertTurnEvent: vi.fn(async () => undefined),
   insertTurnEventsBatch: vi.fn(async () => undefined),
   listWorktreesForSessions: vi.fn(async () => new Map()),
@@ -165,7 +166,6 @@ describe('sessionNextActions store slice', () => {
     useAppStore.setState({ sessionNextActions: { [SESSION_ID]: ACTIONS_PLAN } });
     expect(useAppStore.getState().sessionNextActions[SESSION_ID]).toEqual(ACTIONS_PLAN);
 
-    // Simulate runSummarizer success branch overwriting.
     useAppStore.setState((state) => ({
       sessionNextActions: { ...state.sessionNextActions, [SESSION_ID]: ACTIONS_PR },
     }));

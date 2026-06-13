@@ -2,27 +2,47 @@ export type ProviderId = 'anthropic' | 'cursor' | 'codex' | 'gemini';
 
 export type ProviderConnectionState = 'connected' | 'installed_disconnected' | 'missing' | 'error';
 
-export interface ModelTier {
+export type ModelFamily =
+  | 'claude'
+  | 'gpt'
+  | 'codex'
+  | 'gemini'
+  | 'composer'
+  | 'cursor-auto'
+  | 'other';
+
+export type ModelCostTier = 'cheap' | 'mid' | 'expensive';
+
+export type ModelEffort = 'minimal' | 'low' | 'medium' | 'high' | 'extra-high' | 'max';
+
+export type ModelTier = {
   readonly id: string;
   readonly tier: 'turn' | 'cheap';
   readonly contextWindow: number;
-}
+  readonly family: ModelFamily;
+  readonly subfamily: string | null;
+  readonly label: string;
+  readonly variantLabel: string;
+  readonly costTier: ModelCostTier;
+  readonly weight: number;
+  readonly effort: ReadonlyArray<ModelEffort> | null;
+};
 
-export interface ProviderRegistryCapabilities {
+export type ProviderRegistryCapabilities = {
   readonly models: ReadonlyArray<ModelTier>;
   readonly supportsTools: boolean;
   readonly supportsStream: boolean;
   readonly supportsCheapModel: boolean;
-}
+};
 
-export interface ProviderInfo {
+export type ProviderInfo = {
   readonly id: ProviderId;
   readonly binary: string;
   readonly capabilities: ProviderRegistryCapabilities;
   readonly connection: ProviderConnectionState;
   readonly version: string | null;
   readonly identity: string | null;
-}
+};
 
 export const PROVIDER_API_KEY_ENV: Record<ProviderId, string> = {
   anthropic: 'ANTHROPIC_API_KEY',

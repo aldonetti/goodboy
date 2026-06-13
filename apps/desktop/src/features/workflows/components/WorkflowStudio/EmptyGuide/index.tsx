@@ -2,15 +2,15 @@ import type { LucideIcon } from 'lucide-react';
 import { ArrowLeft, ArrowRight, Layers, Plus } from 'lucide-react';
 import { Button } from '@goodboy/ui';
 
-interface Props {
+type Props = {
   readonly onNew: () => void;
   readonly hasPresets: boolean;
-}
+};
 
-interface GuideStep {
+type GuideStep = {
   readonly text: string;
   readonly arrow?: LucideIcon;
-}
+};
 
 const STEPS: ReadonlyArray<GuideStep> = [
   {
@@ -26,7 +26,7 @@ const STEPS: ReadonlyArray<GuideStep> = [
   },
 ];
 
-export function EmptyGuide({ onNew, hasPresets }: Props) {
+export const EmptyGuide = ({ onNew, hasPresets }: Props) => {
   return (
     <div className="flex h-full items-center justify-center p-8">
       <div className="flex w-full max-w-md flex-col items-center gap-6 text-center">
@@ -48,10 +48,7 @@ export function EmptyGuide({ onNew, hasPresets }: Props) {
           {STEPS.map((step, idx) => {
             const Arrow = step.arrow;
             return (
-              <li
-                key={idx}
-                className="flex items-start gap-2.5 rounded-lg border border-border-soft bg-muted/10 px-3 py-2.5"
-              >
+              <li key={idx} className="flex items-start gap-2.5 rounded-lg bg-muted/20 px-3 py-2.5">
                 <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-2xs font-medium text-muted-foreground">
                   {idx + 1}
                 </span>
@@ -83,4 +80,4 @@ export function EmptyGuide({ onNew, hasPresets }: Props) {
       </div>
     </div>
   );
-}
+};

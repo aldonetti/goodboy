@@ -1,69 +1,56 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
+  ArchiveRestore,
   Check,
   FolderOpen,
   GitBranch,
-  LogOut,
-  Play,
-  ScrollText,
   Settings2,
+  Trash2,
 } from 'lucide-react';
 import { cn } from '@goodboy/ui';
-import type { Session, SessionId, TelemetryRecord, WorkspaceScript } from '@goodboy/types';
+import type { Session, SessionId, TelemetryRecord } from '@goodboy/types';
 import { EMPTY_ARRAY, useAppStore } from '../../../../store';
-import { SessionStatusMenu } from '../../../session/components/SessionStatusMenu';
+import { SessionStageBadge } from '../../../session/components/SessionStageBadge';
 import { openInEditor } from '../../../../shared/lib/editor';
 import { OverflowMenu, type OverflowMenuItem } from '../../../../shared/components/OverflowMenu';
 import { formatError } from '../../../../shared/lib/errors';
 import { useToast } from '../../../../app/components/Toast';
 
-interface SessionDetailPanelProps {
+type SessionDetailPanelProps = {
   session: Session;
   onOpenSessionSettings: () => void;
-}
+};
 
-export function SessionDetailPanel({ session, onOpenSessionSettings }: SessionDetailPanelProps) {
+export const SessionDetailPanel = ({ session, onOpenSessionSettings }: SessionDetailPanelProps) => {
   const worktreePath = useAppStore((s) => s.sessionWorktrees[session.id as SessionId]?.[0] ?? null);
-  const setSessionUserStatus = useAppStore((s) => s.setSessionUserStatus);
   const renameTask = useAppStore((s) => s.renameTask);
   const externalTask = useAppStore(
     (s) => s.sessionExternalTasks?.[session.id as SessionId] ?? null,
   );
   const detectedEditors = useAppStore((s) => s.detectedEditors);
-  const scripts = useAppStore((s) => s.workspaceScripts[session.workspaceId]);
-  const loadScripts = useAppStore((s) => s.loadScripts);
-  const runWorkspaceScript = useAppStore((s) => s.runWorkspaceScript);
+  const loadDetectedEditors = useAppStore((s) => s.loadDetectedEditors);
   const { showToast } = useToast();
-
-  useEffect(() => {
-    void loadScripts(session.workspaceId);
-  }, [session.workspaceId, loadScripts]);
 
   const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
   const [renameError, setRenameError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (detectedEditors.length === 0) {
+      void loadDetectedEditors();
+    }
+  }, []);
+
   const launchEditor = async (binary: string) => {
-    if (!worktreePath) return;
+    if (!worktreePath) {
+      return;
+    }
     try {
       await openInEditor(worktreePath, binary);
     } catch (err) {
       showToast('error', `couldn't open editor: ${formatError(err)}`);
     }
-  };
-
-  const onRunScript = (script: WorkspaceScript) => {
-    if (!worktreePath) return;
-    void runWorkspaceScript(session.id as SessionId, script, worktreePath);
-  };
-
-  const onEndSession = () => {
-    window.dispatchEvent(new CustomEvent('goodboy:end-session'));
-  };
-
-  const onArchiveSession = () => {
-    window.dispatchEvent(new CustomEvent('goodboy:archive-session'));
   };
 
   const actionItems = useMemo<ReadonlyArray<OverflowMenuItem>>(() => {
@@ -92,61 +79,9 @@ export function SessionDetailPanel({ session, onOpenSessionSettings }: SessionDe
       }
     }
 
-    items.push({ kind: 'separator', key: 'sep-scripts' });
-
-    const scriptList = scripts ?? [];
-    if (scriptList.length === 0) {
-      items.push({
-        kind: 'item',
-        key: 'no-scripts',
-        label: 'No scripts defined',
-        icon: ScrollText,
-        onClick: () => undefined,
-        disabled: true,
-      });
-    } else {
-      items.push({ kind: 'header', key: 'script-header', label: 'Run script' });
-      for (const s of scriptList) {
-        items.push({
-          kind: 'item',
-          key: `script-${s.id}`,
-          label: s.name,
-          icon: Play,
-          onClick: () => onRunScript(s),
-          disabled: !worktreePath,
-        });
-      }
-    }
-
-    items.push({ kind: 'separator', key: 'sep-settings' });
-    items.push({
-      kind: 'item',
-      key: 'settings',
-      label: 'Session settings',
-      icon: Settings2,
-      onClick: onOpenSessionSettings,
-    });
-    items.push({
-      kind: 'item',
-      key: 'archive',
-      label: 'Archive session',
-      icon: Archive,
-      onClick: onArchiveSession,
-      hint: '⌘⇧A',
-    });
-    items.push({
-      kind: 'item',
-      key: 'end',
-      label: 'End session',
-      icon: LogOut,
-      onClick: onEndSession,
-      destructive: true,
-      hint: '⌘.',
-    });
-
     return items;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [detectedEditors, scripts, worktreePath, onOpenSessionSettings]);
+  }, [detectedEditors, worktreePath]);
 
   const startRename = () => {
     setRenameDraft(session.goal);
@@ -169,7 +104,9 @@ export function SessionDetailPanel({ session, onOpenSessionSettings }: SessionDe
   };
 
   const onRenameKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') void commitRename();
+    if (e.key === 'Enter') {
+      void commitRename();
+    }
     if (e.key === 'Escape') {
       setRenaming(false);
       setRenameError(null);
@@ -177,14 +114,9 @@ export function SessionDetailPanel({ session, onOpenSessionSettings }: SessionDe
   };
 
   return (
-    <div className="flex shrink-0 flex-col gap-2 px-3 pt-3 pb-2">
-      {/* header row, user tick · title · settings */}
+    <div className="flex shrink-0 flex-col gap-2 px-2 pb-2 pt-2.5">
       <div className="flex items-center gap-2">
-        <SessionStatusMenu
-          status={session.userStatus}
-          sessionLabel={session.goal}
-          onPick={(next) => void setSessionUserStatus(session.id as SessionId, next)}
-        />
+        <SessionStageBadge session={session} />
         <div className="min-w-0 flex-1">
           {renaming ? (
             <div className="flex flex-col gap-0.5">
@@ -225,11 +157,24 @@ export function SessionDetailPanel({ session, onOpenSessionSettings }: SessionDe
             <span className="font-mono">{externalTask.identifier}</span>
           </button>
         ) : null}
-        <OverflowMenu items={actionItems} label="session actions" />
+        <button
+          type="button"
+          onClick={onOpenSessionSettings}
+          title="Session settings"
+          aria-label="session settings"
+          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+        >
+          <Settings2 size={13} aria-hidden />
+        </button>
+        <OverflowMenu
+          items={actionItems}
+          label="open in editor"
+          trigger={<FolderOpen size={13} aria-hidden />}
+        />
       </div>
     </div>
   );
-}
+};
 
 function BranchChip({ branch }: { branch: string }) {
   const { showToast } = useToast();
@@ -279,7 +224,9 @@ function SessionCostChip({ sessionId }: { sessionId: SessionId }) {
   const sessionCost = useMemo(() => {
     let sum = 0;
     for (const rec of telemetry) {
-      if (rec.kind === 'summarizer') continue;
+      if (rec.kind === 'summarizer') {
+        continue;
+      }
       sum += rec.estimatedCostUsd;
     }
     return sum;
@@ -293,7 +240,6 @@ function SessionCostChip({ sessionId }: { sessionId: SessionId }) {
   const rafRef = useRef<number | null>(null);
 
   useEffect(() => {
-    // Session switch, snap, don't animate stale → fresh transition.
     if (prevSessionIdRef.current !== sessionId) {
       prevSessionIdRef.current = sessionId;
       prevCostRef.current = sessionCost;
@@ -313,7 +259,6 @@ function SessionCostChip({ sessionId }: { sessionId: SessionId }) {
     const toCost = sessionCost;
     prevCostRef.current = toCost;
 
-    // Respect reduced motion: snap to final, no roll, no glow.
     if (
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
@@ -323,12 +268,6 @@ function SessionCostChip({ sessionId }: { sessionId: SessionId }) {
       return;
     }
 
-    // Interpolate the numeric value directly and re-format on every frame.
-    // The previous slot-machine roller spun each digit through extra full
-    // 0-9 cycles, so a small bump like $0.99 → $1.05 briefly painted
-    // $9.XX mid-animation. Value-space interpolation can never show a
-    // number outside [fromCost, toCost], so the chip reads as a real
-    // counter regardless of direction.
     setAnimating(true);
     const duration = 1100;
     const start = performance.now();
@@ -380,18 +319,28 @@ function SessionCostChip({ sessionId }: { sessionId: SessionId }) {
   );
 }
 
-interface SessionMetaFooterProps {
+type SessionMetaFooterProps = {
   session: Session;
-}
+};
 
-// Branch identity + session cost only. Files and GitHub moved to the
-// right-hand ContextPanel tabs (plan §B), so the sidebar footer keeps just
-// the at-a-glance identity bits and stops being a vertical stack.
-export function SessionMetaFooter({ session }: SessionMetaFooterProps) {
+export const SessionMetaFooter = ({ session }: SessionMetaFooterProps) => {
   const branch = useAppStore((s) => s.sessionBranches[session.id as SessionId] ?? null);
+  const unarchiveTask = useAppStore((s) => s.unarchiveTask);
+  const { showToast } = useToast();
+  const archived = Boolean(session.archivedAt);
+
+  const onToggleArchive = () => {
+    if (archived) {
+      unarchiveTask(session.id as SessionId).catch((err: unknown) => {
+        showToast('error', `couldn't unarchive: ${formatError(err)}`);
+      });
+      return;
+    }
+    window.dispatchEvent(new CustomEvent('goodboy:archive-session'));
+  };
 
   return (
-    <div className="flex shrink-0 items-center gap-2 px-3 pb-3 pt-2">
+    <div className="flex shrink-0 items-center gap-2 px-2 pb-2.5 pt-2">
       {branch ? (
         <div className="min-w-0 flex-1">
           <BranchChip branch={branch} />
@@ -400,6 +349,24 @@ export function SessionMetaFooter({ session }: SessionMetaFooterProps) {
         <div className="flex-1" />
       )}
       <SessionCostChip sessionId={session.id as SessionId} />
+      <button
+        type="button"
+        onClick={onToggleArchive}
+        title={archived ? 'Unarchive session' : 'Archive session (⌘⇧A)'}
+        aria-label={archived ? 'unarchive session' : 'archive session'}
+        className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+      >
+        {archived ? <ArchiveRestore size={12} aria-hidden /> : <Archive size={12} aria-hidden />}
+      </button>
+      <button
+        type="button"
+        onClick={() => window.dispatchEvent(new CustomEvent('goodboy:delete-session'))}
+        title="Delete session (⌘.)"
+        aria-label="delete session"
+        className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-danger/10 hover:text-danger"
+      >
+        <Trash2 size={12} aria-hidden />
+      </button>
     </div>
   );
-}
+};

@@ -23,6 +23,7 @@ import type {
   Message,
   OverrideSettings,
   OpenQuestion,
+  OpenQuestionId,
   PlanConsumption,
   PlanId,
   PlanStatus,
@@ -30,7 +31,6 @@ import type {
   StepId,
   Session,
   SessionId,
-  SessionUserStatus,
   SessionBudget,
   SessionProviderPreference,
   StepDef,
@@ -38,6 +38,7 @@ import type {
   Workflow,
   WorkflowId,
   WorkflowRunId,
+  WorkflowTriggerMode,
   ProviderId,
   ProviderCredential,
   CredentialId,
@@ -89,6 +90,7 @@ import type { TerminalTab, TerminalTabId, TerminalTabStatus } from '../shared/ty
 import { createNotificationsSlice } from './slices/notifications';
 import { createNudgesSlice } from './slices/nudges';
 import { createPlansSlice } from './slices/plans';
+import { createOpenQuestionsSlice } from './slices/open-questions';
 import { createBudgetSlice } from './slices/budget';
 import { createSkillsSlice } from './slices/skills';
 import { createDiffCommentsSlice } from './slices/diff-comments';
@@ -105,6 +107,9 @@ import {
   type ProviderLifecycleMap,
 } from './slices/providers';
 import { createAgentsSlice } from './slices/agents';
+import type { DraftAttachment } from './slices/agents/setAgentAttachments';
+import { createWorkflowDraftsSlice } from './slices/workflowDrafts';
+import type { WorkflowBuilderDraft } from './slices/workflowDrafts/types';
 import { createSlotsSlice } from './slices/slots';
 import { createOverridesSlice } from './slices/overrides';
 import { createCredentialsSlice } from './slices/credentials';
@@ -115,6 +120,7 @@ import { createTranscriptsSlice } from './slices/transcripts';
 import { createSummariesSlice } from './slices/summaries';
 import { createSessionsSlice } from './slices/sessions';
 import { createWorkspacesSlice } from './slices/workspaces';
+import { createPresenceSlice } from './slices/presence';
 import { createTurnSlice } from './slices/turn';
 import { createWorktreesSlice } from './slices/worktrees';
 import { createBootSlice } from './slices/boot';
@@ -134,12 +140,12 @@ export type BootPhase =
 
 export type SystemAlertKind = 'audit-retry-corrupt' | 'audit-retry-exhausted' | 'context-soft-cap';
 
-export interface SystemAlert {
+export type SystemAlert = {
   readonly id: string;
   readonly kind: SystemAlertKind;
   readonly message: string;
   readonly createdAt: string;
-}
+};
 
 export type SessionNudge =
   | {
@@ -168,26 +174,17 @@ export type SessionNudge =
 import type { ProviderSpendEntry } from './slices/budget';
 export type { ProviderSpendEntry };
 
-export interface AppState extends UpdaterState {
+export type AppState = UpdaterState & {
   readonly workspaces: ReadonlyArray<Workspace>;
   readonly workspaceIntegrations: Readonly<
     Record<WorkspaceId, ReadonlyArray<WorkspaceIntegration>>
   >;
-  /**
-   * Per-session external task (Linear issue) snapshot. Hydrated on workspace
-   * switch and refreshed when createSession links a fresh issue. Used by the
-   * UI to show an "open in Linear" badge in the session header.
-   */
   readonly sessionExternalTasks: Readonly<Record<SessionId, SessionExternalTask>>;
   readonly currentWorkspaceId: WorkspaceId | null;
+  readonly windowPresence: Readonly<Record<string, WorkspaceId | null>>;
   readonly sessions: ReadonlyArray<Session>;
-  // Archived sessions, loaded lazily per workspace when the user opens the
-  // Archived tab. Kept separate from `sessions` so interactive surfaces
-  // (palette, github polling, unread, workspace-switch eager loads) never see
-  // them, they exist only as historical info.
   readonly archivedSessions: Readonly<Record<WorkspaceId, ReadonlyArray<Session>>>;
   readonly currentSessionId: SessionId | null;
-  readonly pendingWorkspaceSwitch: { readonly targetId: WorkspaceId | null } | null;
   readonly settings: Readonly<Record<string, string>>;
   readonly sessionSummary: TelemetrySummary | null;
   readonly providerStatus: ProviderStatus | null;
@@ -229,13 +226,6 @@ export interface AppState extends UpdaterState {
   readonly sessionWorkflows: Readonly<Record<SessionId, ReadonlyArray<Workflow>>>;
   readonly sessionPhaseRuns: Readonly<Record<SessionId, ReadonlyArray<Agent>>>;
   readonly selectedAgentId: Readonly<Record<SessionId, AgentId | null>>;
-  /**
-   * Runtime history of providerRunIds per agent (Agent). Populated as turns
-   * fire so the sidebar can aggregate telemetry across provider switches.
-   * Agents whose `runId` only points at the *latest* provider run would
-   * otherwise drop costs from previous providers when the user swaps mid-
-   * session. Lives in-memory only; rebuilt from current state on hydrate.
-   */
   readonly agentRunHistory: Readonly<Record<AgentId, ReadonlyArray<ProviderRunId>>>;
   readonly agentTurnState: Readonly<Record<AgentId, TurnState>>;
   readonly sessionMergeConflicts: Readonly<Record<SessionId, ReadonlyArray<FileConflict>>>;
@@ -245,64 +235,45 @@ export interface AppState extends UpdaterState {
   readonly sessionOverrides: Readonly<Record<SessionId, OverrideSettings>>;
   readonly sidebarWorkspaceSearch: string;
   readonly sidebarSessionSearch: string;
-  // Workspaces with at least one agent whose terminal turn hasn't been viewed.
-  // Refreshed from a DB aggregate so the workspace dot can pulse even for
-  // workspaces whose sessions aren't currently loaded in memory.
   readonly unreadWorkspaceIds: ReadonlySet<WorkspaceId>;
   readonly sidebarStateFilter: ReadonlyArray<TurnState['kind']>;
   readonly sidebarProviderFilter: ReadonlyArray<ProviderId>;
   readonly githubStatus: GhTokenStatus | null;
   readonly sessionGithub: Readonly<Record<SessionId, SessionGithubState>>;
-  // Review threads the user resolved locally but deferred publishing. Pushed
-  // and resolved as a batch (single push) via pushAllResolutions. Loaded lazily
-  // per session; undefined = not yet loaded.
   readonly sessionPendingResolutions: Readonly<Record<SessionId, ReadonlyArray<PendingResolution>>>;
   readonly volatilePermissionAllows: ReadonlySet<string>;
   readonly agentModelOverride: Readonly<Record<AgentId, string>>;
+  readonly agentProviderOverride: Readonly<Record<AgentId, ProviderId>>;
+  readonly agentEffortOverride: Readonly<Record<AgentId, string>>;
   readonly agentKindOverride: Readonly<Record<AgentId, AgentKind>>;
-  // Per-agent input draft. Ephemeral, in-memory only (not persisted). Lets the
-  // user keep an unsent composition when switching agents/sessions.
+  readonly pendingResolverKickoff: Readonly<Record<AgentId, string>>;
+  readonly resolverState: Readonly<Record<AgentId, 'awaiting' | 'committed' | 'wontfix'>>;
   readonly agentDraft: Readonly<Record<AgentId, string>>;
+  readonly workflowDrafts: Readonly<Record<SessionId, WorkflowBuilderDraft | undefined>>;
+  readonly agentAttachments: Readonly<Record<AgentId, ReadonlyArray<DraftAttachment>>>;
   readonly diffComments: Readonly<Record<string, ReadonlyArray<DiffComment>>>;
   readonly notifications: ReadonlyArray<Notification>;
   readonly sessionPlans: Readonly<Record<SessionId, ReadonlyArray<PlanWithCount>>>;
   readonly planConsumptions: Readonly<Record<PlanId, ReadonlyArray<PlanConsumption>>>;
-  // Open questions cached per session so sidebar gates (PlanReadySuggestion,
-  // AgentsSection's per-workflow NextStep CTA) can resolve their block state
-  // without poking the DB on every render. Loaded lazily by setCurrentSession
-  // and refreshed by autoPopulateContext when a turn either raises or
-  // resolves a question. Mirrors the useOpenQuestions store but is keyed by
-  // sessionId so the sidebar can show many sessions side-by-side.
   readonly sessionOpenQuestions: Readonly<Record<SessionId, ReadonlyArray<OpenQuestion>>>;
-  /**
-   * Per-session pending nudges surfaced to the chat input area. Cleared on
-   * dismiss or when the user acts on the suggestion. Not persisted across
-   * app restarts on purpose, nudges expire with the session lifetime.
-   */
   readonly sessionNudges: Readonly<Record<SessionId, SessionNudge | null>>;
-  /**
-   * Per-session loading flags. Each block (agents, transcript, telemetry,
-   * slots, plans, summary) starts true on session switch and is flipped off
-   * as that block's async load resolves. UI uses these to render skeletons
-   * without blocking the whole app on a single Promise.all.
-   */
   readonly sessionLoading: Readonly<Record<SessionId, SessionLoadingFlags>>;
   readonly sessionViewPrefs: Readonly<Record<WorkspaceId, SessionViewPrefs>>;
   readonly terminalSessions: Readonly<Record<SessionId, 'open' | 'closed'>>;
   readonly terminalTabs: Readonly<Record<SessionId, readonly TerminalTab[]>>;
   readonly activeTerminalTab: Readonly<Record<SessionId, TerminalTabId | null>>;
-}
+};
 
-export interface SessionLoadingFlags {
+export type SessionLoadingFlags = {
   readonly agents: boolean;
   readonly transcript: boolean;
   readonly telemetry: boolean;
   readonly slots: boolean;
   readonly plans: boolean;
   readonly summary: boolean;
-}
+};
 
-export interface SessionGithubState {
+export type SessionGithubState = {
   readonly pr: PullRequestState | null;
   readonly linkedIssues: ReadonlyArray<LinkedIssue>;
   readonly fetchedAt: IsoDateTime | null;
@@ -312,9 +283,9 @@ export interface SessionGithubState {
   readonly detailFetchedAt: IsoDateTime | null;
   readonly detailLoading: boolean;
   readonly detailError: string | null;
-}
+};
 
-export interface SummarizerSessionStatus {
+export type SummarizerSessionStatus = {
   readonly status: 'idle' | 'running' | 'error';
   readonly lastUpdate: IsoDateTime | null;
   readonly error: string | null;
@@ -323,28 +294,23 @@ export interface SummarizerSessionStatus {
     readonly outputTokens: number;
     readonly estimatedCostUsd: number;
   } | null;
-  // Inputs of the most recent (or in-flight) run. Retained on the 'error'
-  // branch so the UI can re-trigger the same summarization; cleared on
-  // 'idle' (success) so a stale retry can't fire after we've moved on.
   readonly lastAttempt: {
     readonly turnInput: string;
     readonly turnOutput: string;
   } | null;
-}
+};
 
-export interface AppActions {
+export type AppActions = {
   hydrate(): Promise<void>;
   checkForUpdates(): Promise<void>;
   installUpdate(): Promise<void>;
+  loadDetectedEditors(): Promise<void>;
   setCurrentWorkspace(id: WorkspaceId | null): Promise<void>;
-  requestWorkspaceSwitch(id: WorkspaceId | null): Promise<void>;
-  confirmWorkspaceSwitch(): Promise<void>;
-  cancelWorkspaceSwitch(): void;
+  openWorkspace(id: WorkspaceId, title: string): Promise<void>;
+  setWindowPresence(label: string, workspaceId: WorkspaceId | null): void;
+  removeWindowPresence(label: string): void;
   setCurrentSession(id: SessionId | null): Promise<void>;
   refreshSessions(workspaceId: WorkspaceId): Promise<void>;
-  // Lazily load archived sessions for a workspace. Called when the Archived
-  // tab opens. Idempotent: re-running refreshes the list (e.g. after the user
-  // archived something new in another tab).
   loadArchivedSessions(workspaceId: WorkspaceId): Promise<void>;
   refreshSessionSummary(sessionId: SessionId): Promise<void>;
   loadSetting(key: string): Promise<string | null>;
@@ -356,6 +322,11 @@ export interface AppActions {
   logoutProvider(providerId: ProviderId): Promise<void>;
   cancelProviderLifecycle(providerId: ProviderId): Promise<void>;
   addWorkspace(input: { rootPath: string; name?: string }): Promise<Workspace>;
+  addCompositeWorkspace(input: {
+    name?: string;
+    containerPath: string;
+    members: ReadonlyArray<{ workspaceId: WorkspaceId; mountName: string }>;
+  }): Promise<Workspace>;
   deleteWorkspace(id: WorkspaceId): Promise<void>;
   loadIntegrations(workspaceId: WorkspaceId): Promise<void>;
   connectLinear(workspaceId: WorkspaceId, token: string): Promise<LinearViewer>;
@@ -371,12 +342,6 @@ export interface AppActions {
     autoRun?: boolean;
     firstAgentKind?: AgentKind;
     firstAgentModel?: string;
-    /**
-     * Optional Linear issue to link to the new session. Stored in the
-     * session_external_tasks table for navigation back to Linear, status
-     * sync, etc. Set by the new-session dialog when the user picks an
-     * issue from the autocomplete.
-     */
     linearIssue?: {
       externalId: string;
       identifier: string;
@@ -395,10 +360,16 @@ export interface AppActions {
     workflowRunId: WorkflowRunId,
     autoRun: boolean,
   ): Promise<void>;
+  startWorkflowRun(sessionId: SessionId, workflowRunId: WorkflowRunId): Promise<void>;
   attachWorkflowToSession(
     sessionId: SessionId,
     workflowId: WorkflowId,
-    options?: { autoRun?: boolean },
+    options?: {
+      autoRun?: boolean;
+      goal?: string;
+      triggerMode?: WorkflowTriggerMode;
+      chainAfterId?: WorkflowRunId;
+    },
   ): Promise<void>;
   detachWorkflowFromSession(sessionId: SessionId, workflowRunId: WorkflowRunId): Promise<void>;
   discardWorkflow(sessionId: SessionId, workflowRunId: WorkflowRunId): Promise<void>;
@@ -406,7 +377,6 @@ export interface AppActions {
     sessionId: SessionId,
     workflowRunIds: ReadonlyArray<WorkflowRunId>,
   ): Promise<void>;
-  setSessionUserStatus(sessionId: SessionId, status: SessionUserStatus): Promise<void>;
   activateWorkflowAgent(
     sessionId: SessionId,
     agentId: AgentId,
@@ -433,7 +403,6 @@ export interface AppActions {
   }): Promise<void>;
   cancelCurrentTurn(sessionId: SessionId): Promise<void>;
   retrySummarizer(sessionId: SessionId): void;
-  endSession(sessionId: SessionId): Promise<void>;
   refreshWorkspaceSummary(workspaceId: WorkspaceId): Promise<void>;
   loadSessionTelemetry(sessionId: SessionId): Promise<void>;
   loadSessionSlots(sessionId: SessionId): Promise<void>;
@@ -471,7 +440,7 @@ export interface AppActions {
   runWorkspaceScript(sessionId: SessionId, script: WorkspaceScript, cwd: string): Promise<void>;
   dismissScriptResult(sessionId: SessionId): void;
   loadPhaseTemplates(workspaceId: WorkspaceId): Promise<void>;
-  savePhaseTemplate(template: WorkflowUpsertArgs): Promise<void>;
+  savePhaseTemplate(template: WorkflowUpsertArgs): Promise<Workflow>;
   deleteWorkflow(id: WorkflowId, workspaceId: WorkspaceId): Promise<void>;
   loadStepLibrary(workspaceId: WorkspaceId): Promise<void>;
   saveStepDef(args: StepDefUpsertArgs, listWorkspaceId: WorkspaceId): Promise<void>;
@@ -487,16 +456,26 @@ export interface AppActions {
       workflowRunId?: WorkflowRunId;
       name?: string;
       model?: string;
+      provider?: ProviderId;
       effort?: string;
       initialPrompt?: string;
       triggeredPlanId?: PlanId;
       kindOverride?: AgentKind;
+      sourceThreadId?: string;
+      sourceCommentUrl?: string;
+      deferKickoff?: boolean;
     },
   ): Promise<AgentId>;
+  activateNextResolver(sessionId: SessionId): Promise<void>;
   renameAgent(sessionId: SessionId, agentId: AgentId, name: string): Promise<void>;
   setAgentKind(agentId: AgentId, kind: AgentKind): void;
+  setAgentEffortOverride(agentId: AgentId, effort: string): void;
   setAgentDraft(agentId: AgentId, value: string): void;
   clearAgentDraft(agentId: AgentId): void;
+  setWorkflowDraft(sessionId: SessionId, draft: WorkflowBuilderDraft): void;
+  clearWorkflowDraft(sessionId: SessionId): void;
+  setAgentAttachments(agentId: AgentId, attachments: ReadonlyArray<DraftAttachment>): void;
+  clearAgentAttachments(agentId: AgentId): void;
   deleteAgent(sessionId: SessionId, agentId: AgentId): Promise<void>;
   wipeLocalDatabase(): Promise<void>;
   dismissSystemAlert(id: string): void;
@@ -618,6 +597,14 @@ export interface AppActions {
   ): Promise<void>;
   markNotificationsRead(): Promise<void>;
   clearNotifications(): Promise<void>;
+  loadSessionOpenQuestions(sessionId: SessionId): Promise<void>;
+  answerOpenQuestions(
+    sessionId: SessionId,
+    pairs: ReadonlyArray<{ id: OpenQuestionId; text: string; answer: string }>,
+    targetAgentId: AgentId | null,
+  ): Promise<void>;
+  dismissOpenQuestion(sessionId: SessionId, question: OpenQuestion): Promise<void>;
+  restoreDismissedOpenQuestion(sessionId: SessionId, question: OpenQuestion): Promise<void>;
   loadSessionPlans(sessionId: SessionId): Promise<void>;
   setPlanStatus(sessionId: SessionId, planId: PlanId, status: PlanStatus): Promise<void>;
   updatePlanBody(
@@ -642,7 +629,7 @@ export interface AppActions {
   setActiveTerminalTab(sessionId: SessionId, tabId: TerminalTabId): void;
   setTerminalTabStatus(sessionId: SessionId, tabId: TerminalTabId, status: TerminalTabStatus): void;
   closeSessionTerminals(sessionId: SessionId): void;
-}
+};
 
 export type AppStore = AppState & AppActions;
 
@@ -652,10 +639,10 @@ export const initialState: AppState = {
   workspaceIntegrations: {},
   sessionExternalTasks: {},
   currentWorkspaceId: null,
+  windowPresence: {},
   sessions: [],
   archivedSessions: {},
   currentSessionId: null,
-  pendingWorkspaceSwitch: null,
   settings: {},
   sessionSummary: null,
   providerStatus: null,
@@ -710,8 +697,14 @@ export const initialState: AppState = {
   sessionPendingResolutions: {},
   volatilePermissionAllows: new Set<string>(),
   agentModelOverride: {},
+  agentProviderOverride: {},
+  agentEffortOverride: {},
   agentKindOverride: {},
+  pendingResolverKickoff: {},
+  resolverState: {},
   agentDraft: {},
+  workflowDrafts: {},
+  agentAttachments: {},
   diffComments: {},
   notifications: [],
   sessionPlans: {},
@@ -725,8 +718,6 @@ export const initialState: AppState = {
   activeTerminalTab: {},
 };
 
-// Re-exported so existing test imports (`import { summarizerQueues } from './store'`)
-// keep working after the turn helpers moved out of this file.
 export { summarizerQueues } from './turn-helpers';
 
 export const useAppStore = create<AppStore>((set, get) => ({
@@ -734,6 +725,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   ...createNotificationsSlice(set, get),
   ...createNudgesSlice(set, get),
   ...createPlansSlice(set, get),
+  ...createOpenQuestionsSlice(set, get),
   ...createBudgetSlice(set, get),
   ...createSkillsSlice(set, get),
   ...createDiffCommentsSlice(set, get),
@@ -746,6 +738,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   ...createPermissionsSlice(set, get),
   ...createProvidersSlice(set, get),
   ...createAgentsSlice(set, get),
+  ...createWorkflowDraftsSlice(set, get),
   ...createSlotsSlice(set, get),
   ...createOverridesSlice(set, get),
   ...createCredentialsSlice(set, get),
@@ -756,13 +749,14 @@ export const useAppStore = create<AppStore>((set, get) => ({
   ...createSummariesSlice(set, get),
   ...createSessionsSlice(set, get),
   ...createWorkspacesSlice(set, get),
+  ...createPresenceSlice(set, get),
   ...createTurnSlice(set, get),
   ...createWorktreesSlice(set, get),
   ...createBootSlice(set, get),
   ...createUpdaterSlice(set, get),
 }));
 
-export function useResolvedSettings(sessionId: SessionId | null): ResolvedSettings {
+export const useResolvedSettings = (sessionId: SessionId | null): ResolvedSettings => {
   return useAppStore((state) => {
     const session = sessionId ? (state.sessions.find((s) => s.id === sessionId) ?? null) : null;
     const workspaceId = session?.workspaceId ?? null;
@@ -780,4 +774,4 @@ export function useResolvedSettings(sessionId: SessionId | null): ResolvedSettin
 
     return resolveSettings({ global: globalSettings, workspaceOverride, sessionOverride });
   });
-}
+};

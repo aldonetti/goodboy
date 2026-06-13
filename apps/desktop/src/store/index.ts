@@ -11,6 +11,7 @@ export {
   useSessionOpenQuestions,
   useSessionPlans,
   useSessionSlots,
+  useSessionStageInfo,
   useSessionViewPrefs,
   useSlotHistory,
   useSessions,
@@ -18,6 +19,7 @@ export {
   useSummarizerStatus,
   useSessionHasUnread,
   useWorkspaceHasUnread,
+  useHasUnreadElsewhere,
   useWorkspaces,
 } from './selectors';
 export { useTranscript } from './transcript';

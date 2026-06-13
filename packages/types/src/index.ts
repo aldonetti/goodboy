@@ -29,10 +29,12 @@ export type {
   Session,
   SessionExternalTask,
   SessionExternalTaskProvider,
-  SessionUserStatus,
   TurnState,
   Workspace,
+  WorkspaceKind,
+  WorkspaceMember,
   WorkflowRun,
+  WorkflowTriggerMode,
   WorkspaceIntegration,
   WorkspaceIntegrationProvider,
   WorkspaceScript,
@@ -51,6 +53,9 @@ export type {
 } from './adapter';
 export type { TelemetryKind, TelemetryRecord } from './telemetry';
 export type {
+  ModelCostTier,
+  ModelEffort,
+  ModelFamily,
   ModelTier,
   ProviderConnectionState,
   ProviderInfo,
@@ -148,7 +153,8 @@ export type {
   SessionGroupKey,
   SessionPrGroup,
   SessionSortKey,
-  SessionUserStatusGroup,
+  SessionStage,
+  SessionStageInfo,
   SessionViewPrefs,
 } from './session-view';
 export type {

@@ -1,17 +1,25 @@
 import type { AgentId, IsoDateTime, SessionId, TurnState, WorkflowRunId } from '@goodboy/types';
-import { discardWorkflowInSession, updateSessionState } from '@goodboy/db';
+import {
+  discardWorkflowInSession,
+  updateSessionState,
+  updateSessionWorkflowTriggerMode,
+} from '@goodboy/db';
 import { tauriDatabase } from '../../../shared/lib/db';
 import { cancelTurn } from '../../../features/chat/turn';
 import { cancelledRunIds, deriveSessionState } from '../../session-mutators';
 import type { GetFn, SetFn } from './types';
 
-export function discardWorkflow(set: SetFn, get: GetFn) {
+export const discardWorkflow = (set: SetFn, get: GetFn) => {
   return async (sessionId: SessionId, workflowRunId: WorkflowRunId) => {
     const state = get();
     const session = state.sessions.find((s) => s.id === sessionId);
-    if (!session) return;
+    if (!session) {
+      return;
+    }
     const run = session.workflowRuns.find((r) => r.id === workflowRunId);
-    if (!run || run.discardedAt) return;
+    if (!run || run.discardedAt) {
+      return;
+    }
 
     const runs = state.sessionPhaseRuns[sessionId] ?? [];
     const directIds = new Set(
@@ -25,13 +33,25 @@ export function discardWorkflow(set: SetFn, get: GetFn) {
     const frozen: Record<AgentId, TurnState> = {};
     for (const r of ownRuns) {
       const turn = state.agentTurnState[r.id];
-      if (turn?.kind !== 'running') continue;
+      if (turn?.kind !== 'running') {
+        continue;
+      }
       cancelledRunIds.add(turn.runId);
       await cancelTurn(turn.runId).catch(() => undefined);
       frozen[r.id] = { kind: 'idle', lastActivityAt: now };
     }
 
     await discardWorkflowInSession(tauriDatabase, sessionId, workflowRunId, now);
+
+    const chainedIds = session.workflowRuns
+      .filter(
+        (r) => r.chainAfterId === workflowRunId && r.triggerMode === 'after_run' && !r.discardedAt,
+      )
+      .map((r) => r.id);
+    for (const chainedId of chainedIds) {
+      await updateSessionWorkflowTriggerMode(tauriDatabase, sessionId, chainedId, 'manual', now);
+    }
+    const chainedSet = new Set(chainedIds);
 
     let derived: TurnState | null = null;
     set((s) => {
@@ -48,7 +68,11 @@ export function discardWorkflow(set: SetFn, get: GetFn) {
             ? {
                 ...sess,
                 workflowRuns: sess.workflowRuns.map((r) =>
-                  r.id === workflowRunId ? { ...r, discardedAt: now } : r,
+                  r.id === workflowRunId
+                    ? { ...r, discardedAt: now }
+                    : chainedSet.has(r.id)
+                      ? { ...r, triggerMode: 'manual' as const }
+                      : r,
                 ),
                 state: derived!,
                 updatedAt: now,
@@ -61,4 +85,4 @@ export function discardWorkflow(set: SetFn, get: GetFn) {
       await updateSessionState(tauriDatabase, sessionId, derived, now).catch(() => undefined);
     }
   };
-}
+};

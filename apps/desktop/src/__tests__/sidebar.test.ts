@@ -22,7 +22,6 @@ function makeSession(overrides: Partial<Session> = {}): Session {
     autoRun: false,
     titleUserEdited: false,
     workflowRuns: [],
-    userStatus: 'wip',
     createdAt: DT,
     updatedAt: DT,
     ...overrides,
@@ -102,7 +101,9 @@ describe('sidebar session filtering', () => {
 describe('rename validation', () => {
   it('empty goal rejects', () => {
     const validate = (goal: string) => {
-      if (!goal.trim()) throw new Error('session name cannot be empty');
+      if (!goal.trim()) {
+        throw new Error('session name cannot be empty');
+      }
     };
     expect(() => validate('')).toThrow('session name cannot be empty');
     expect(() => validate('  ')).toThrow('session name cannot be empty');

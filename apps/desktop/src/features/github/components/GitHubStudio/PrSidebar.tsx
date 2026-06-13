@@ -13,6 +13,7 @@ import {
   MinusCircle,
   Plus,
   Search,
+  Sparkles,
 } from 'lucide-react';
 import { PullRequestChip } from '../PullRequestChip';
 import { computeTabStatus, TabBadge } from '../Card';
@@ -21,7 +22,7 @@ import { useCurrentWorkspace } from '../../../../store';
 import { ScrollFade } from '../../../../shared/components/ScrollFade';
 import { PrSwitcher } from './PrSwitcher';
 
-export type PrSection = 'overview' | 'comments' | 'ci';
+export type PrSection = 'overview' | 'comments' | 'resolve' | 'ci';
 
 const NAV: ReadonlyArray<{
   key: PrSection;
@@ -31,10 +32,11 @@ const NAV: ReadonlyArray<{
 }> = [
   { key: 'overview', label: 'Overview', icon: FileText },
   { key: 'comments', label: 'Conversation', icon: MessageSquare, status: 'comments' },
+  { key: 'resolve', label: 'Resolve', icon: Sparkles },
   { key: 'ci', label: 'Checks', icon: ListChecks, status: 'ci' },
 ];
 
-interface Props {
+type Props = {
   readonly pr: PullRequestState;
   readonly options: ReadonlyArray<PullRequestState>;
   readonly selected: number | null;
@@ -44,9 +46,9 @@ interface Props {
   readonly onSection: (s: PrSection) => void;
   readonly workspaceRoot: string | null;
   readonly onAddReviewers: (logins: ReadonlyArray<string>) => void;
-}
+};
 
-export function PrSidebar({
+export const PrSidebar = ({
   pr,
   options,
   selected,
@@ -56,8 +58,13 @@ export function PrSidebar({
   onSection,
   workspaceRoot,
   onAddReviewers,
-}: Props) {
+}: Props) => {
   const tabStatus = useMemo(() => computeTabStatus(pr, detail), [pr, detail]);
+  const openResolveCount = useMemo(
+    () =>
+      (detail?.comments ?? []).filter((c) => c.source === 'review' && c.resolved === false).length,
+    [detail?.comments],
+  );
   const requests = detail?.reviewRequests ?? [];
   const reviewed = useMemo(() => latestReviews(detail?.reviews ?? []), [detail?.reviews]);
   const known = useMemo(
@@ -108,7 +115,18 @@ export function PrSidebar({
             >
               <Icon size={14} aria-hidden className="shrink-0" />
               <span className="flex-1">{item.label}</span>
-              {status ? <TabBadge status={status} dim={!active} /> : null}
+              {item.key === 'resolve' && openResolveCount > 0 ? (
+                <span
+                  className={cn(
+                    'inline-flex min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold tabular-nums',
+                    active ? 'bg-accent/20 text-accent' : 'bg-muted text-muted-foreground',
+                  )}
+                >
+                  {openResolveCount}
+                </span>
+              ) : status ? (
+                <TabBadge status={status} dim={!active} />
+              ) : null}
             </button>
           );
         })}
@@ -158,7 +176,7 @@ export function PrSidebar({
       </ScrollFade>
     </aside>
   );
-}
+};
 
 function ReviewerPicker({
   workspaceRoot,
@@ -177,16 +195,22 @@ function ReviewerPicker({
   const workspaceId = useCurrentWorkspace()?.id;
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      return;
+    }
     const onDoc = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+      if (ref.current && !ref.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
     };
     document.addEventListener('mousedown', onDoc);
     return () => document.removeEventListener('mousedown', onDoc);
   }, [open]);
 
   useEffect(() => {
-    if (!open || logins !== null || !workspaceRoot) return;
+    if (!open || logins !== null || !workspaceRoot) {
+      return;
+    }
     setLoading(true);
     void ghRepoCollaborators(workspaceRoot, workspaceId)
       .then(setLogins)
@@ -261,7 +285,9 @@ function latestReviews(reviews: ReadonlyArray<PrReview>): ReadonlyArray<PrReview
   for (const r of [...reviews].sort((a, b) =>
     (a.submittedAt ?? '').localeCompare(b.submittedAt ?? ''),
   )) {
-    if (r.state === 'commented' || r.state === 'pending' || r.state === 'dismissed') continue;
+    if (r.state === 'commented' || r.state === 'pending' || r.state === 'dismissed') {
+      continue;
+    }
     map.set(r.author, r);
   }
   return [...map.values()];
@@ -269,11 +295,15 @@ function latestReviews(reviews: ReadonlyArray<PrReview>): ReadonlyArray<PrReview
 
 function ReviewStateIcon({ state }: { state: PrReviewState }) {
   const props = { size: 12, 'aria-hidden': true } as const;
-  if (state === 'approved') return <CheckCheck {...props} className="shrink-0 text-success" />;
-  if (state === 'changes_requested')
+  if (state === 'approved') {
+    return <CheckCheck {...props} className="shrink-0 text-success" />;
+  }
+  if (state === 'changes_requested') {
     return <AlertCircle {...props} className="shrink-0 text-danger" />;
-  if (state === 'dismissed')
+  }
+  if (state === 'dismissed') {
     return <MinusCircle {...props} className="shrink-0 text-muted-foreground" />;
+  }
   return <Check {...props} className="shrink-0 text-muted-foreground" />;
 }
 

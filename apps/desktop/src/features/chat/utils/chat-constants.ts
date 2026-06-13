@@ -1,4 +1,5 @@
-import type { ProviderId } from '@goodboy/types';
+import type { ModelCostTier, ModelEffort, ModelFamily, ProviderId } from '@goodboy/types';
+import { getModelDescriptor, getModelPrice } from '@goodboy/core';
 import type { VerbosityLevel } from '../../settings/verbosity';
 
 export const PROVIDER_LABEL: Record<ProviderId, string> = {
@@ -15,19 +16,40 @@ export const PROVIDER_TEXT: Record<ProviderId, string> = {
   gemini: 'text-[var(--color-provider-gemini)]',
 };
 
-export const EFFORT_LEVELS = ['low', 'medium', 'high', 'extra-high', 'max'] as const;
-export type EffortLevel = (typeof EFFORT_LEVELS)[number];
+export const EFFORT_LEVELS = ['minimal', 'low', 'medium', 'high', 'extra-high', 'max'] as const;
+export type EffortLevel = ModelEffort;
 
 const SONNET_EFFORT: ReadonlyArray<EffortLevel> = ['low', 'medium', 'high'];
 const OPUS_EFFORT: ReadonlyArray<EffortLevel> = ['low', 'medium', 'high', 'extra-high', 'max'];
+const CODEX_EFFORT: ReadonlyArray<EffortLevel> = ['minimal', 'low', 'medium', 'high'];
 
-export function modelEffortLevels(model: string): ReadonlyArray<EffortLevel> | null {
-  if (/claude-opus/i.test(model)) return OPUS_EFFORT;
-  if (/claude-sonnet/i.test(model)) return SONNET_EFFORT;
+export const modelEffortLevels = (model: string): ReadonlyArray<EffortLevel> | null => {
+  const descriptor = getModelDescriptor(model);
+  if (descriptor) {
+    return descriptor.effort;
+  }
+  if (/claude-opus/i.test(model)) {
+    return OPUS_EFFORT;
+  }
+  if (/claude-sonnet/i.test(model)) {
+    return SONNET_EFFORT;
+  }
+  if (/gpt|codex/i.test(model)) {
+    return CODEX_EFFORT;
+  }
   return null;
-}
+};
+
+export const clampEffort = (model: string, effort: EffortLevel): EffortLevel => {
+  const levels = modelEffortLevels(model);
+  if (!levels) {
+    return effort;
+  }
+  return levels.includes(effort) ? effort : (levels[levels.length - 1] ?? effort);
+};
 
 export const EFFORT_LABEL: Record<EffortLevel, string> = {
+  minimal: 'Minimal',
   low: 'Low',
   medium: 'Medium',
   high: 'High',
@@ -36,6 +58,7 @@ export const EFFORT_LABEL: Record<EffortLevel, string> = {
 };
 
 export const EFFORT_DOT: Record<EffortLevel, string> = {
+  minimal: 'bg-muted-foreground',
   low: 'bg-success',
   medium: 'bg-info',
   high: 'bg-warning',
@@ -44,6 +67,7 @@ export const EFFORT_DOT: Record<EffortLevel, string> = {
 };
 
 export const EFFORT_TEXT: Record<EffortLevel, string> = {
+  minimal: 'text-muted-foreground',
   low: 'text-success',
   medium: 'text-info',
   high: 'text-warning',
@@ -51,7 +75,7 @@ export const EFFORT_TEXT: Record<EffortLevel, string> = {
   max: 'text-danger',
 };
 
-export type CostTier = 'cheap' | 'mid' | 'expensive';
+export type CostTier = ModelCostTier;
 
 const MODEL_COST: Record<string, { weight: number; tier: CostTier }> = {
   'cursor-small': { weight: 4, tier: 'cheap' },
@@ -63,6 +87,7 @@ const MODEL_COST: Record<string, { weight: number; tier: CostTier }> = {
   'claude-opus-4-6': { weight: 60, tier: 'expensive' },
   'claude-opus-4-7': { weight: 75, tier: 'expensive' },
   'claude-opus-4-8': { weight: 80, tier: 'expensive' },
+  'claude-fable-5': { weight: 90, tier: 'expensive' },
 };
 
 export const TIER_TEXT: Record<CostTier, string> = {
@@ -83,41 +108,44 @@ export const VERBOSITY_TEXT: Record<VerbosityLevel, string> = {
   verbose: 'text-danger',
 };
 
-export function modelLabel(id: string): string {
+export const modelLabel = (id: string): string => {
+  const descriptor = getModelDescriptor(id);
+  if (descriptor) {
+    return descriptor.label;
+  }
   const m = id.match(/^claude-(opus|sonnet|haiku)-(\d+)-(\d+)/i);
   if (m) {
     const family = m[1]!.charAt(0).toUpperCase() + m[1]!.slice(1).toLowerCase();
     return `${family} ${m[2]}.${m[3]}`;
   }
   return id;
-}
+};
 
-export type ModelFamily =
-  | 'claude'
-  | 'gpt'
-  | 'composer'
-  | 'cursor-auto'
-  | 'gemini'
-  | 'codex'
-  | 'other';
+export type { ModelFamily };
 
-export interface ParsedModel {
+export type ParsedModel = {
   readonly family: ModelFamily;
   readonly subfamily: string | null;
   readonly variantLabel: string;
-}
+};
 
-// Strip a `provider/model` prefix so cursor's `gpt-5.5-high` and any future
-// prefixed id (e.g. `openai/gpt-5.5-high`) parse the same way.
 function stripProviderPrefix(id: string): string {
   const slash = id.indexOf('/');
   return slash >= 0 ? id.slice(slash + 1) : id;
 }
 
-export function parseModelId(id: string): ParsedModel {
+export const parseModelId = (id: string): ParsedModel => {
+  const descriptor = getModelDescriptor(id);
+  if (descriptor) {
+    return {
+      family: descriptor.family,
+      subfamily: descriptor.subfamily,
+      variantLabel: descriptor.variantLabel,
+    };
+  }
+
   const local = stripProviderPrefix(id);
 
-  // Canonical anthropic: claude-haiku-4-5, claude-sonnet-4-6, claude-opus-4-7
   let m = local.match(/^claude-(haiku|sonnet|opus)-(\d+)-(\d+)(?:-(.+))?$/i);
   if (m) {
     return {
@@ -127,7 +155,6 @@ export function parseModelId(id: string): ParsedModel {
     };
   }
 
-  // Cursor's anthropic naming: claude-4.6-sonnet-medium, claude-4.6-opus-high-thinking
   m = local.match(/^claude-(\d+\.\d+)-(haiku|sonnet|opus)(?:-(.+))?$/i);
   if (m) {
     const suffix = m[3] ? ` ${m[3].replace(/-/g, ' ')}` : '';
@@ -138,37 +165,30 @@ export function parseModelId(id: string): ParsedModel {
     };
   }
 
-  // Composer (cursor first-party): composer-2, composer-2-fast
   m = local.match(/^composer-(.+)$/i);
   if (m) {
     return { family: 'composer', subfamily: null, variantLabel: m[1]! };
   }
 
-  // Cursor's `auto` model, standalone family so it renders without a row label.
   if (local === 'auto') {
     return { family: 'cursor-auto', subfamily: null, variantLabel: 'auto' };
   }
 
-  // gpt-X.Y-codex → its own subfamily so it visually groups separately from
-  // the generic gpt-X.Y row (mockup: `5.3-codex [codex]`).
   m = local.match(/^gpt-(\d+\.\d+)-codex$/i);
   if (m) {
     return { family: 'gpt', subfamily: `${m[1]}-codex`, variantLabel: 'codex' };
   }
 
-  // gpt-X.Y-<variant> (variant = high/medium/mini/...)
   m = local.match(/^gpt-(\d+\.\d+)-(.+)$/i);
   if (m) {
     return { family: 'gpt', subfamily: m[1]!, variantLabel: m[2]! };
   }
 
-  // bare gpt-X.Y
   m = local.match(/^gpt-(\d+\.\d+)$/i);
   if (m) {
     return { family: 'gpt', subfamily: m[1]!, variantLabel: m[1]! };
   }
 
-  // unparseable gpt fallback
   m = local.match(/^gpt-(.+)$/i);
   if (m) {
     return { family: 'gpt', subfamily: null, variantLabel: m[1]! };
@@ -183,52 +203,104 @@ export function parseModelId(id: string): ParsedModel {
   }
 
   return { family: 'other', subfamily: null, variantLabel: local };
-}
+};
 
-export function modelTier(model: string): CostTier {
+export const modelTier = (model: string): CostTier => {
+  const descriptor = getModelDescriptor(model);
+  if (descriptor) {
+    return descriptor.costTier;
+  }
   const known = MODEL_COST[model];
-  if (known) return known.tier;
-  if (/haiku|small|mini|flash|nano|fast/i.test(model)) return 'cheap';
-  if (/opus|max/i.test(model)) return 'expensive';
+  if (known) {
+    return known.tier;
+  }
+  if (/haiku|small|mini|flash|nano|fast/i.test(model)) {
+    return 'cheap';
+  }
+  if (/opus|max/i.test(model)) {
+    return 'expensive';
+  }
   return 'mid';
-}
+};
 
-export function modelWeight(model: string): number {
+export const modelWeight = (model: string): number => {
+  const descriptor = getModelDescriptor(model);
+  if (descriptor) {
+    return descriptor.weight;
+  }
   return MODEL_COST[model]?.weight ?? 10;
-}
-
-// Heuristic floor used by the first-turn right-sizing card.
-// Never suggest Haiku, user explicitly disallows it for this workspace.
-const SUGGESTION_FLOOR_PATTERN = /haiku|small|mini|nano|cursor-small/i;
-
-// Weight delta below which a suggestion is not worth surfacing (avoid nagging
-// for marginal savings like Sonnet 4.6 → 4.5).
-const MIN_WEIGHT_GAP = 20;
+};
 
 const TIER_RANK: Record<CostTier, number> = { cheap: 0, mid: 1, expensive: 2 };
 
-export function suggestLighterModel(
+export type ModelSuggestion = {
+  readonly id: string;
+  readonly kind: 'strong' | 'optional';
+  readonly costMultiplier: number | null;
+};
+
+const costRatio = (numerator: string, denominator: string): number | null => {
+  const a = getModelPrice(numerator);
+  const b = getModelPrice(denominator);
+  if (!a || !b) {
+    return null;
+  }
+  const avg = (a.inputPerMtok / b.inputPerMtok + a.outputPerMtok / b.outputPerMtok) / 2;
+  const rounded = Math.round(avg * 10) / 10;
+  return rounded === 1 ? null : rounded;
+};
+
+export const suggestLighterModel = (
   current: string,
   candidates: ReadonlyArray<string>,
-): string | null {
-  const currentWeight = modelWeight(current);
-  const eligible = candidates.filter((id) => {
-    if (id === current) return false;
-    if (SUGGESTION_FLOOR_PATTERN.test(id)) return false;
-    const w = modelWeight(id);
-    return w < currentWeight && currentWeight - w >= MIN_WEIGHT_GAP;
-  });
-  if (eligible.length === 0) return null;
-  let best: { id: string; tierRank: number; weight: number } | null = null;
-  for (const id of eligible) {
-    const tierRank = TIER_RANK[modelTier(id)];
+): ModelSuggestion | null => {
+  const currentRank = TIER_RANK[modelTier(current)];
+  let best: { id: string; weight: number } | null = null;
+  for (const id of candidates) {
+    if (id === current) {
+      continue;
+    }
+    const rank = TIER_RANK[modelTier(id)];
+    if (rank >= currentRank || rank === TIER_RANK.cheap) {
+      continue;
+    }
     const weight = modelWeight(id);
-    if (!best || tierRank < best.tierRank || (tierRank === best.tierRank && weight > best.weight)) {
-      best = { id, tierRank, weight };
+    if (!best || weight > best.weight) {
+      best = { id, weight };
     }
   }
-  return best?.id ?? null;
-}
+  if (!best) {
+    return null;
+  }
+  return { id: best.id, kind: 'strong', costMultiplier: costRatio(current, best.id) };
+};
+
+export const suggestHeavierModel = (
+  current: string,
+  candidates: ReadonlyArray<string>,
+): ModelSuggestion | null => {
+  const currentRank = TIER_RANK[modelTier(current)];
+  const currentWeight = modelWeight(current);
+  let best: { id: string; rank: number; weight: number } | null = null;
+  for (const id of candidates) {
+    if (id === current) {
+      continue;
+    }
+    const rank = TIER_RANK[modelTier(id)];
+    const weight = modelWeight(id);
+    if (rank < currentRank || weight <= currentWeight) {
+      continue;
+    }
+    if (!best || rank > best.rank || (rank === best.rank && weight > best.weight)) {
+      best = { id, rank, weight };
+    }
+  }
+  if (!best) {
+    return null;
+  }
+  const kind = modelTier(current) === 'expensive' ? 'optional' : 'strong';
+  return { id: best.id, kind, costMultiplier: costRatio(best.id, current) };
+};
 
 export const FAMILY_SECTION_LABEL: Record<ModelFamily, string> = {
   claude: 'Claude',
@@ -244,23 +316,36 @@ const SUBFAMILY_LABEL: Record<string, string> = {
   haiku: 'Haiku',
   sonnet: 'Sonnet',
   opus: 'Opus',
+  fable: 'Fable',
+  'gpt-5': 'GPT-5',
+  codex: 'Codex',
+  mini: 'Mini',
+  pro: 'Pro',
+  flash: 'Flash',
 };
 
 const SUBFAMILY_TIER: Record<string, CostTier> = {
   haiku: 'cheap',
   sonnet: 'mid',
   opus: 'expensive',
+  fable: 'expensive',
+  'gpt-5': 'mid',
+  codex: 'mid',
+  mini: 'cheap',
+  pro: 'expensive',
+  flash: 'cheap',
 };
 
-export function subfamilyLabel(family: ModelFamily, subfamily: string): string {
-  if (family === 'claude' && SUBFAMILY_LABEL[subfamily]) return SUBFAMILY_LABEL[subfamily];
+export const subfamilyLabel = (family: ModelFamily, subfamily: string): string => {
+  if (SUBFAMILY_LABEL[subfamily]) {
+    return SUBFAMILY_LABEL[subfamily];
+  }
   if (family === 'gpt' && subfamily.endsWith('-codex')) {
     return subfamily.replace('-codex', '-Codex');
   }
   return subfamily;
-}
+};
 
-export function subfamilyTier(family: ModelFamily, subfamily: string): CostTier {
-  if (family === 'claude' && SUBFAMILY_TIER[subfamily]) return SUBFAMILY_TIER[subfamily];
-  return 'mid';
-}
+export const subfamilyTier = (_family: ModelFamily, subfamily: string): CostTier => {
+  return SUBFAMILY_TIER[subfamily] ?? 'mid';
+};

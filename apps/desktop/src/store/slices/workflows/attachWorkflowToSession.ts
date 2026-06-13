@@ -5,8 +5,10 @@ import type {
   WorkflowId,
   WorkflowRun,
   WorkflowRunId,
+  WorkflowTriggerMode,
 } from '@goodboy/types';
 import { attachWorkflowToSession as attachWorkflowToSessionInDb } from '@goodboy/db';
+import { autoModelForRole, isWorkflowComplete, runsForWorkflowRun } from '@goodboy/core';
 import { tauriDatabase } from '../../../shared/lib/db';
 import { invokeAgentInsert } from '../../../features/workflows/workflows';
 import {
@@ -16,21 +18,46 @@ import {
 } from '../../../features/session/agent-kind';
 import type { GetFn, SetFn } from './types';
 
-interface Options {
+type Options = {
   autoRun?: boolean;
-}
+  goal?: string;
+  triggerMode?: WorkflowTriggerMode;
+  chainAfterId?: WorkflowRunId;
+};
 
-export function attachWorkflowToSession(set: SetFn, get: GetFn) {
+export const attachWorkflowToSession = (set: SetFn, get: GetFn) => {
   return async (sessionId: SessionId, workflowId: WorkflowId, options?: Options) => {
     const session = get().sessions.find((s) => s.id === sessionId);
-    if (!session) throw new Error(`session not found: ${sessionId}`);
+    if (!session) {
+      throw new Error(`session not found: ${sessionId}`);
+    }
 
     const templates = get().phaseTemplates[session.workspaceId] ?? [];
     const template = templates.find((t) => t.id === workflowId);
-    if (!template) throw new Error(`workflow not found: ${workflowId}`);
+    if (!template) {
+      throw new Error(`workflow not found: ${workflowId}`);
+    }
 
     const workflowRunId = crypto.randomUUID() as WorkflowRunId;
     const autoRun = options?.autoRun ?? session.autoRun;
+    const goal = options?.goal?.trim() || undefined;
+    const chainAfterId = options?.chainAfterId;
+    let triggerMode: WorkflowTriggerMode = options?.triggerMode ?? 'immediate';
+    if (triggerMode === 'after_run' && chainAfterId) {
+      const predecessor = session.workflowRuns.find((r) => r.id === chainAfterId);
+      const predTemplate = predecessor
+        ? templates.find((t) => t.id === predecessor.workflowId)
+        : undefined;
+      if (predecessor && !predecessor.discardedAt && predTemplate) {
+        const predAgents = runsForWorkflowRun(
+          get().sessionPhaseRuns[sessionId] ?? [],
+          chainAfterId,
+        );
+        if (isWorkflowComplete(predTemplate, predAgents)) {
+          triggerMode = 'immediate';
+        }
+      }
+    }
     const ordinal = session.workflowRuns.reduce((max, r) => Math.max(max, r.ordinal), -1) + 1;
     const now = new Date().toISOString() as IsoDateTime;
     await attachWorkflowToSessionInDb(
@@ -40,11 +67,22 @@ export function attachWorkflowToSession(set: SetFn, get: GetFn) {
       workflowId,
       autoRun,
       now,
+      goal,
+      triggerMode,
+      chainAfterId,
     );
 
     const existingRuns = get().sessionPhaseRuns[sessionId] ?? [];
     const baseOrdinal = existingRuns.reduce((max, r) => Math.max(max, r.ordinal), -1);
     const sortedSteps = [...template.steps].sort((a, b) => a.ordinal - b.ordinal);
+    const connectedProviders = get()
+      .providers.filter((p) => p.connection === 'connected')
+      .map((p) => p.id);
+    const enabled = session.providerPreference.enabledProviders;
+    const enabledSet = enabled && enabled.length > 0 ? new Set(enabled) : null;
+    const autoCandidates = connectedProviders.filter(
+      (p) => enabledSet === null || enabledSet.has(p),
+    );
     const newAgents: Agent[] = [];
     const agentModelOverrides: Record<string, string> = {};
     const agentKindOverrides: Record<string, string> = {};
@@ -60,12 +98,23 @@ export function attachWorkflowToSession(set: SetFn, get: GetFn) {
         status: 'pending',
         kind,
       });
-      agentModelOverrides[agent.id] = step.modelOverride ?? AGENT_KIND_DEFAULTS[kind].model;
+      const autoModel = autoModelForRole(step.role ?? 'custom', autoCandidates)?.model;
+      agentModelOverrides[agent.id] =
+        step.modelOverride ?? autoModel ?? AGENT_KIND_DEFAULTS[kind].model;
       agentKindOverrides[agent.id] = kind;
       newAgents.push(agent);
     }
 
-    const newRun: WorkflowRun = { id: workflowRunId, workflowId, ordinal, currentStep: 0, autoRun };
+    const newRun: WorkflowRun = {
+      id: workflowRunId,
+      workflowId,
+      ordinal,
+      currentStep: 0,
+      autoRun,
+      triggerMode,
+      ...(chainAfterId && { chainAfterId }),
+      ...(goal && { goal }),
+    };
 
     const transcriptEntries: Record<string, ReadonlyArray<never>> = {};
     const turnStateEntries: Record<string, { kind: 'draft' }> = {};
@@ -98,6 +147,12 @@ export function attachWorkflowToSession(set: SetFn, get: GetFn) {
 
     void get().reprocessGoalForWorkflow(sessionId);
 
-    if (autoRun) void get().maybeAutoAdvanceWorkflow(sessionId);
+    if (triggerMode === 'immediate') {
+      if (autoRun) {
+        void get().maybeAutoAdvanceWorkflow(sessionId);
+      } else if (newAgents.length > 0) {
+        void get().activateWorkflowAgent(sessionId, newAgents[0]!.id);
+      }
+    }
   };
-}
+};

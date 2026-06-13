@@ -16,6 +16,7 @@ export {
   touchWorkspaceLastAccessed,
   deleteWorkspace,
 } from './queries/workspace';
+export { insertWorkspaceMembers } from './queries/workspace-member';
 export {
   upsertWorkspaceIntegration,
   listIntegrationsForWorkspace,
@@ -34,7 +35,6 @@ export {
   updateSessionPermissionMode,
   updateSessionAutoRun,
   updateSessionTitleUserEdited,
-  updateSessionUserStatus,
   getSessionById,
   listSessionsForWorkspace,
   listArchivedSessionsForWorkspace,
@@ -55,6 +55,7 @@ export {
   updateWorkflowOrder,
   updateSessionWorkflowStep,
   updateSessionWorkflowAutoRun,
+  updateSessionWorkflowTriggerMode,
 } from './queries/session-workflow';
 export { insertMessage, listMessagesForAgent, listMessagesForSession } from './queries/message';
 export {
@@ -207,6 +208,7 @@ export {
 export {
   insertOpenQuestion,
   listOpenQuestionsForSession,
+  listResolvedQuestionTextsForSession,
   markOpenQuestionAnswered,
   markOpenQuestionDismissed,
   markOpenQuestionsResolvedByText,

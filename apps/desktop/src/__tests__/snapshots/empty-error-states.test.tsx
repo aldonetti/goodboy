@@ -1,6 +1,4 @@
 // @vitest-environment happy-dom
-// Purpose: catch unintentional regressions during pre-0.1.0 IA refactor.
-// Update snapshots intentionally with: vitest run --update-snapshots
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }));
@@ -91,7 +89,8 @@ vi.mock('../../store', () => ({
       setCurrentWorkspace: vi.fn(),
       setCurrentSession: vi.fn(),
       addWorkspace: vi.fn(),
-      endSession: vi.fn(),
+      deleteTask: vi.fn(),
+      archiveTask: vi.fn(),
       sendTurn: vi.fn(),
       cancelCurrentTurn: vi.fn(),
       hydrate: vi.fn(),
@@ -110,6 +109,7 @@ vi.mock('../../store', () => ({
   useWorkspaces: vi.fn().mockReturnValue([]),
   useSessions: vi.fn().mockReturnValue([]),
   useSessionSlots: vi.fn().mockReturnValue([]),
+  useHasUnreadElsewhere: vi.fn().mockReturnValue(false),
   EMPTY_ARRAY: [] as never[],
 }));
 
@@ -160,8 +160,8 @@ function mockStore(partial: Partial<AppStore>): void {
 }
 import { NotificationCenter } from '../../features/notifications/components/NotificationCenter';
 import { BootSplash } from '../../app/components/BootSplash';
-import { NewSessionDialog } from '../../features/session/components/NewSessionDialog';
-import { EndSessionDialog } from '../../features/session/components/EndSessionDialog';
+import { NewSessionView } from '../../features/session/components/NewSessionView';
+import { DeleteSessionDialog } from '../../features/session/components/DeleteSessionDialog';
 import { SkillsPanel } from '../../features/skills/components/SkillsPanel';
 import { QuickActionsPopover } from '../../features/quick-actions';
 import { WorkspacesSidebar } from '../../features/workspace/components/WorkspacesSidebar';
@@ -219,15 +219,10 @@ describe('snapshot, empty states', () => {
     expect(container.firstChild).toMatchSnapshot();
   });
 
-  it('NewSessionDialog: no workflows', () => {
+  it('NewSessionView: no workflows', () => {
     const { container } = render(
       <ToastProvider>
-        <NewSessionDialog
-          open={true}
-          onClose={vi.fn()}
-          workspaceId={WS_ID}
-          onOpenSettings={vi.fn()}
-        />
+        <NewSessionView onClose={vi.fn()} workspaceId={WS_ID} onOpenSettings={vi.fn()} />
       </ToastProvider>,
     );
     expect(container.firstChild).toMatchSnapshot();
@@ -245,7 +240,7 @@ describe('snapshot, error states', () => {
     expect(container.firstChild).toMatchSnapshot();
   });
 
-  it('NewSessionDialog: form error', () => {
+  it('NewSessionView: form error', () => {
     mockStore({
       providers: [],
       skills: {},
@@ -259,23 +254,18 @@ describe('snapshot, error states', () => {
     });
     const { container } = render(
       <ToastProvider>
-        <NewSessionDialog
-          open={true}
-          onClose={vi.fn()}
-          workspaceId={WS_ID}
-          onOpenSettings={vi.fn()}
-        />
+        <NewSessionView onClose={vi.fn()} workspaceId={WS_ID} onOpenSettings={vi.fn()} />
       </ToastProvider>,
     );
     expect(container.firstChild).toMatchSnapshot();
   });
 
-  it('EndSessionDialog: error state', () => {
+  it('DeleteSessionDialog: error state', () => {
     mockStore({
-      endSession: vi.fn().mockRejectedValue(new Error('session already ended')),
+      deleteTask: vi.fn().mockRejectedValue(new Error('session not found')),
     });
     const { container } = render(
-      <EndSessionDialog session={makeSession()} open={true} onClose={vi.fn()} />,
+      <DeleteSessionDialog session={makeSession()} open={true} onClose={vi.fn()} />,
     );
     expect(container.firstChild).toMatchSnapshot();
   });
