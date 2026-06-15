@@ -1,7 +1,7 @@
 import type { ModelTier } from '@goodboy/types';
 
 export const OPENROUTER_DEFAULT_MODEL = 'anthropic/claude-opus-4-8';
-export const OPENROUTER_DEFAULT_CHEAP_MODEL = 'anthropic/claude-haiku-4-5';
+export const OPENROUTER_CHEAP_MODEL = 'anthropic/claude-haiku-4-5';
 
 export const OPENROUTER_MODELS: ReadonlyArray<ModelTier> = [
   {

@@ -125,7 +125,7 @@ export {
 
 export {
   OPENROUTER_DEFAULT_MODEL,
-  OPENROUTER_DEFAULT_CHEAP_MODEL,
+  OPENROUTER_CHEAP_MODEL,
   OPENROUTER_MODELS,
 } from './providers/openrouter/constants';
 export {
