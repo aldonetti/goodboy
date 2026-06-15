@@ -1,4 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
+import { Globe } from 'lucide-react';
 import type { ProviderId } from '@goodboy/types';
 import { ClaudeIcon, CursorIcon, GeminiIcon, OpenAIIcon } from './brand-icons';
 
@@ -12,6 +13,7 @@ export const PROVIDER_BRAND: Record<ProviderId, ProviderBrand> = {
   cursor: { icon: CursorIcon, cssVar: '--color-provider-cursor' },
   codex: { icon: OpenAIIcon, cssVar: '--color-provider-codex' },
   gemini: { icon: GeminiIcon, cssVar: '--color-provider-gemini' },
+  openrouter: { icon: Globe, cssVar: '--color-provider-openrouter' },
 };
 
 export const brandColor = (providerId: ProviderId): string => {

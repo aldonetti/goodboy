@@ -5,6 +5,7 @@ import {
   parseCursorStreamLine,
   parseCodexJsonLine,
   parseGeminiJsonLine,
+  parseOpenRouterLine,
   type ParseContext,
 } from '@goodboy/core';
 import type { IsoDateTime, ProviderId, ProviderRunId, TurnEvent } from '@goodboy/types';
@@ -23,11 +24,8 @@ function parseForProvider(
       return parseCodexJsonLine(line, ctx);
     case 'gemini':
       return parseGeminiJsonLine(line, ctx);
-    default: {
-      const _exhaustive: never = provider;
-      void _exhaustive;
-      return parseStreamJsonLine(line, ctx);
-    }
+    case 'openrouter':
+      return parseOpenRouterLine(line, ctx);
   }
 }
 
