@@ -159,17 +159,22 @@ User pastes API key in the OpenRouter provider card → frontend calls the exist
 
 ---
 
-## Model list (static, curated)
+## Curated model list (static defaults)
 
-Defined in `packages/core/src/providers/openrouter/constants.ts`.
+Defined in `packages/core/src/providers/openrouter/constants.ts`. These ship with the binary and require no API call to display. The dynamic model list (see next section) extends this at runtime.
+
+All models use the same OpenAI-compatible `/v1/chat/completions` endpoint regardless of origin. OpenRouter handles translation for Anthropic-format models internally — no special code path needed for `anthropic/*` IDs.
 
 **Turn models** (`tier: 'turn'`):
 
 | id | label | contextWindow | costTier | weight |
 |---|---|---|---|---|
+| `anthropic/claude-fable-5` | Claude Fable 5 | 1,000,000 | expensive | 90 |
+| `anthropic/claude-opus-4-8` | Claude Opus 4.8 | 1,000,000 | expensive | 80 |
+| `anthropic/claude-sonnet-4-6` | Claude Sonnet 4.6 | 200,000 | mid | 30 |
+| `openai/gpt-5` | GPT-5 | 1,000,000 | expensive | 25 |
 | `meta-llama/llama-4-maverick` | Llama 4 Maverick | 1,000,000 | mid | 20 |
 | `deepseek/deepseek-r1-0528` | DeepSeek R1 | 164,000 | mid | 18 |
-| `openai/gpt-5` | GPT-5 | 1,000,000 | expensive | 25 |
 | `x-ai/grok-3-beta` | Grok 3 | 131,072 | expensive | 15 |
 | `mistralai/mistral-medium-3` | Mistral Medium 3 | 131,072 | mid | 12 |
 | `qwen/qwen3-235b-a22b` | Qwen 3 235B | 131,072 | mid | 10 |
@@ -178,14 +183,82 @@ Defined in `packages/core/src/providers/openrouter/constants.ts`.
 
 | id | label | contextWindow | costTier |
 |---|---|---|---|
+| `anthropic/claude-haiku-4-5` | Claude Haiku 4.5 | 200,000 | cheap |
 | `meta-llama/llama-4-scout` | Llama 4 Scout | 512,000 | cheap |
 | `deepseek/deepseek-chat-v3-0324` | DeepSeek Chat | 64,000 | cheap |
 | `openai/gpt-5-mini` | GPT-5 Mini | 1,000,000 | cheap |
 
-Default turn model: `meta-llama/llama-4-maverick`
-Default cheap model: `meta-llama/llama-4-scout`
+Default turn model: `anthropic/claude-fable-5`
+Default cheap model: `anthropic/claude-haiku-4-5`
 
 `supportsTools: true`, `supportsStream: true`, `supportsCheapModel: true`
+
+---
+
+## Dynamic model discovery
+
+OpenRouter exposes `GET https://openrouter.ai/api/v1/models` which returns all available models with pricing metadata. Goodboy fetches this list after the user connects so they can browse and select any OpenRouter model, not just the curated defaults.
+
+### New Tauri command: `list_openrouter_models`
+
+- Requires the resolved API key (env var or keychain, same resolution as `get_openrouter_status`).
+- `GET https://openrouter.ai/api/v1/models` with `Authorization: Bearer <key>`.
+- Maps each entry to a simple `OpenRouterModelEntry` struct:
+  ```rust
+  pub struct OpenRouterModelEntry {
+      pub id: String,
+      pub name: String,
+      pub context_length: u64,
+      pub prompt_price_per_token: f64,   // USD
+      pub completion_price_per_token: f64,
+  }
+  ```
+- In-memory cache (`Arc<Mutex<Option<Vec<OpenRouterModelEntry>>>>`) inside `openrouter.rs`. Populated on first successful call; cleared when the provider disconnects.
+- Returns `Vec<OpenRouterModelEntry>` serialized as JSON to the frontend.
+
+### Frontend type
+
+```typescript
+// packages/types/src/provider-registry.ts  (or inline in the providers feature)
+type OpenRouterModelInfo = {
+  readonly id: string;
+  readonly name: string;
+  readonly contextLength: number;
+  readonly promptPricePerToken: number;
+  readonly completionPricePerToken: number;
+};
+```
+
+### Store state and action
+
+New state in the providers slice:
+```typescript
+openrouterModels: ReadonlyArray<OpenRouterModelInfo> | null  // null = not yet loaded
+```
+
+New action `loadOpenRouterModels()`:
+- Calls `invoke('list_openrouter_models')`
+- On success: sets `openrouterModels`
+- On failure: logs, leaves `openrouterModels` as `null` (curated list is the fallback)
+- Triggered automatically when provider status changes to `connected`
+
+### UI model picker
+
+The model picker for OpenRouter shows two sections:
+1. **Recommended** — the curated list (always shown, no API call needed); items marked with a badge.
+2. **All models** — the dynamic list minus anything already in the curated section, sorted by `name`; shown once `openrouterModels` is loaded.
+3. A search input filters both sections by model `id` or `name`.
+
+While the dynamic list is loading, the picker shows the curated section only (no spinner needed — curated is useful immediately).
+
+### Cost tracking
+
+The pricing fields from `list_openrouter_models` resolve the deferred cost tracking open question. When a turn finishes:
+- Look up `promptPricePerToken` and `completionPricePerToken` for the model from `openrouterModels` (or a fallback map derived from the curated list constants).
+- `estimatedCostUsd = inputTokens * promptPricePerToken + outputTokens * completionPricePerToken`.
+- Emit this value in the `usage` TurnEvent (replaces the `0` placeholder).
+
+Store the per-model pricing in a `openrouterPricing: Record<string, { prompt: number; completion: number }>` map in the providers slice, populated from `openrouterModels`. Falls back to `0` for unknown models.
 
 ---
 
@@ -247,11 +320,19 @@ This list is ordered by package boundary. Within each package, ordered by depend
   - `index.tsx` — provider card component with API key input field, connection status, model list display
   - Follows the same pattern as existing provider cards (connect/disconnect buttons replaced by key input + save button)
 
+### `apps/desktop/src/store/slices/providers/`
+
+- **`index.ts`** (or new slice files per the slice package convention)
+  - New state fields: `openrouterModels`, `openrouterPricing`
+  - New action: `loadOpenRouterModels()` — invokes `list_openrouter_models`, sets state
+  - Trigger `loadOpenRouterModels()` when the OpenRouter provider status transitions to `connected`
+
 ### `apps/desktop/src/store/slices/turn/`
 
 - **`sendTurn.ts`**
   - `needsTextHistory`: add `|| provider === 'openrouter'` (OpenRouter is stateless HTTP; prior turns must be prepended as text)
   - `EFFORT_PROVIDERS`: add `'openrouter'` if effort flags should be passed (as OpenAI reasoning effort param); omit if not for v1
+  - Cost calculation: after `usage` event, look up `openrouterPricing[model]` to compute `estimatedCostUsd` before calling `recordUsageTelemetry`
 
 ### `apps/desktop/src-tauri/src/`
 
@@ -263,7 +344,10 @@ This list is ordered by package boundary. Within each package, ordered by depend
 
 - **`openrouter.rs`** (new file)
   - `pub struct OpenRouterRegistry(pub Arc<Mutex<HashMap<String, oneshot::Sender<()>>>>)`
+  - `pub struct ModelCache(pub Arc<Mutex<Option<Vec<OpenRouterModelEntry>>>>)` — in-memory cache for the dynamic model list; cleared on disconnect
+  - `pub struct OpenRouterModelEntry { id, name, context_length, prompt_price_per_token, completion_price_per_token }` — serializable with `#[derive(Serialize)]`
   - `pub async fn run_turn(app: AppHandle, args: SpawnArgs, registry: State<OpenRouterRegistry>) -> Result<(), String>`
+  - `pub async fn list_models(api_key: String, cache: State<ModelCache>) -> Result<Vec<OpenRouterModelEntry>, String>` — fetches `/api/v1/models`, populates cache
   - `fn build_tool_schemas() -> Vec<serde_json::Value>` — returns the six tool definitions as OpenAI function schemas
   - `async fn call_openrouter(client: &reqwest::Client, api_key: &str, model: &str, messages: &[serde_json::Value], tools: &[serde_json::Value]) -> Result<SseStream, ...>` — makes the streaming POST request
   - `async fn parse_sse_stream(stream, cancel_rx, app, run_id) -> Result<SseResult, ...>` — reads SSE, emits `assistant_text` events, returns accumulated tool calls + usage
@@ -278,7 +362,8 @@ This list is ordered by package boundary. Within each package, ordered by depend
 
 - **`lib.rs`** or **`main.rs`**
   - Register `openrouter::OpenRouterRegistry` as managed state
-  - Add `openrouter::run_turn` (indirectly via `turn_spawn`) and `providers::get_openrouter_status` to the command handler list
+  - Register `openrouter::ModelCache` as managed state
+  - Add `openrouter::list_models` and `providers::get_openrouter_status` to the command handler list
 
 - **`Cargo.toml`**
   - Add `reqwest = { version = "0.12", features = ["json", "stream"] }` if not present
@@ -317,6 +402,10 @@ Implementation should proceed in this order. Each block is independently testabl
 - [ ] `apps/desktop/src/features/providers/providers.ts`: add OpenRouter metadata
 - [ ] `apps/desktop/src/store/slices/turn/sendTurn.ts`: add `openrouter` to `needsTextHistory`
 - [ ] `apps/desktop/src/store/slices/providers/index.ts`: verify `openrouter` is handled (or add it) in any provider-list logic
+- [ ] Add `OpenRouterModelInfo` type (to `packages/types/src/provider-registry.ts` or inline in the providers feature)
+- [ ] Add `openrouterModels` and `openrouterPricing` state fields to the providers slice
+- [ ] Add `loadOpenRouterModels()` action: invokes `list_openrouter_models`, sets `openrouterModels` and builds `openrouterPricing` map
+- [ ] Trigger `loadOpenRouterModels()` when provider status transitions to `connected`
 - [ ] Run `pnpm --filter @goodboy/desktop typecheck` — should be clean
 
 ### Block 4: Rust — auth detection
@@ -331,8 +420,10 @@ Implementation should proceed in this order. Each block is independently testabl
 - [ ] `apps/desktop/src-tauri/src/turn.rs`: add `provider: Option<String>` to `SpawnArgs`; add `OpenRouterRegistry` managed state; branch in `turn_spawn`; extend `turn_cancel`
 - [ ] Create `apps/desktop/src-tauri/src/openrouter.rs`:
   - [ ] `OpenRouterRegistry` type
+  - [ ] `ModelCache` type + `OpenRouterModelEntry` struct
   - [ ] `build_tool_schemas()` — all six tools as JSON schemas
   - [ ] `resolve_api_key()` — env var + keychain fallback
+  - [ ] `list_models()` Tauri command — GET `/api/v1/models`, cache result, return `Vec<OpenRouterModelEntry>`
   - [ ] `call_openrouter()` — streaming POST (set `Authorization: Bearer <key>`, `HTTP-Referer: https://goodboy.app`, `X-Title: Goodboy`)
   - [ ] `parse_sse_stream()` — content deltas + tool call accumulation + usage
   - [ ] `execute_tool()` — dispatch + path safety check
@@ -340,18 +431,24 @@ Implementation should proceed in this order. Each block is independently testabl
   - [ ] `emit_event()` helper
   - [ ] `run_turn()` top-level function with the 50-iteration loop
   - [ ] Cancellation via `OpenRouterRegistry` + `tokio::select!`
-- [ ] Register `openrouter` module in `lib.rs`
+- [ ] Register `openrouter` module, `OpenRouterRegistry`, and `ModelCache` in `lib.rs`
 - [ ] `cargo build` — must compile clean
 
-### Block 6: UI
+### Block 6: UI — provider card
 
 - [ ] Create `apps/desktop/src/features/providers/components/OpenRouterCard/index.tsx`
   - API key paste input (masked)
   - Save / clear button (calls `store_credential` / `delete_credential`)
   - Connection status badge
-  - Model list display
-- [ ] Wire the card into the existing providers panel (wherever other provider cards are rendered)
+- [ ] Wire the card into the existing providers panel
 - [ ] Test: launch dev build, open providers panel, paste a key, verify status changes to `connected`
+
+### Block 6b: UI — model picker
+
+- [ ] Update the model picker for OpenRouter to show two sections: **Recommended** (curated list, always available) and **All models** (dynamic list once loaded)
+- [ ] Add search input that filters both sections by model `id` or `name`
+- [ ] Show context window and cost tier next to each model
+- [ ] Verify: after connecting, `loadOpenRouterModels()` fires automatically and the full model list appears in the picker
 
 ### Block 7: Docs and integration test
 
@@ -365,6 +462,4 @@ Implementation should proceed in this order. Each block is independently testabl
 
 - **Effort parameter:** OpenRouter supports `reasoning` effort for some models (DeepSeek R1, OpenAI o-series). Whether to surface this via `EFFORT_PROVIDERS` is deferred to Block 3; the infrastructure exists.
 - **Multi-turn conversation history:** v1 uses text-prepend (same as Cursor/Codex/Gemini). A future improvement would add a structured `messages` field to `SpawnArgs` so OpenRouter gets proper role-separated history instead of flattened text.
-- **Dynamic model discovery:** v1 uses the static curated list. OpenRouter's `/api/v1/models` endpoint could power a live model picker in a follow-up.
 - **Per-call permission prompts:** v1 pre-authorizes based on `permissionMode`. Full `permission_request` / `permission_decision` bidirectional flow (matching Claude CLI) is deferred.
-- **Cost tracking:** `ProviderUsage.estimatedCostUsd` for OpenRouter requires per-model pricing. Deferred — emit `0` for `estimatedCostUsd` in v1; the usage token counts are accurate.
