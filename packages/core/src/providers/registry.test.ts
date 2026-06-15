@@ -3,6 +3,7 @@ import { ClaudeAdapter } from './claude/adapter';
 import { CursorAdapter } from './cursor/adapter';
 import { CodexAdapter } from './codex/adapter';
 import { GeminiAdapter } from './gemini/adapter';
+import { OpenRouterAdapter } from './openrouter/adapter';
 import {
   UnknownProviderError,
   createProvider,
@@ -11,8 +12,18 @@ import {
 } from './registry';
 
 describe('listSupportedProviders', () => {
-  it('returns all four provider ids', () => {
-    expect(listSupportedProviders()).toEqual(['anthropic', 'cursor', 'codex', 'gemini']);
+  it('returns all five provider ids', () => {
+    expect(listSupportedProviders()).toEqual([
+      'anthropic',
+      'cursor',
+      'codex',
+      'gemini',
+      'openrouter',
+    ]);
+  });
+
+  it('includes openrouter', () => {
+    expect(listSupportedProviders()).toContain('openrouter');
   });
 
   it('result is readonly array', () => {
@@ -44,6 +55,12 @@ describe('createProvider', () => {
     const adapter = createProvider('gemini');
     expect(adapter).toBeInstanceOf(GeminiAdapter);
     expect(adapter.id).toBe('gemini');
+  });
+
+  it('returns OpenRouterAdapter for openrouter', () => {
+    const adapter = createProvider('openrouter');
+    expect(adapter).toBeInstanceOf(OpenRouterAdapter);
+    expect(adapter.id).toBe('openrouter');
   });
 
   it('passes deps through to adapter', () => {

@@ -124,6 +124,16 @@ export {
 } from './providers/gemini/parser';
 
 export {
+  OPENROUTER_DEFAULT_MODEL,
+  OPENROUTER_DEFAULT_CHEAP_MODEL,
+  OPENROUTER_MODELS,
+} from './providers/openrouter/constants';
+export {
+  parseOpenRouterLine,
+  type ParseContext as OpenRouterParseContext,
+} from './providers/openrouter/parser';
+
+export {
   Summarizer,
   SummarizerParseError,
   SummarizerSpawnError,
