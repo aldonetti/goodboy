@@ -169,7 +169,6 @@ All models use the same OpenAI-compatible `/v1/chat/completions` endpoint regard
 
 | id | label | contextWindow | costTier | weight |
 |---|---|---|---|---|
-| `anthropic/claude-fable-5` | Claude Fable 5 | 1,000,000 | expensive | 90 |
 | `anthropic/claude-opus-4-8` | Claude Opus 4.8 | 1,000,000 | expensive | 80 |
 | `anthropic/claude-sonnet-4-6` | Claude Sonnet 4.6 | 200,000 | mid | 30 |
 | `openai/gpt-5` | GPT-5 | 1,000,000 | expensive | 25 |
@@ -188,7 +187,7 @@ All models use the same OpenAI-compatible `/v1/chat/completions` endpoint regard
 | `deepseek/deepseek-chat-v3-0324` | DeepSeek Chat | 64,000 | cheap |
 | `openai/gpt-5-mini` | GPT-5 Mini | 1,000,000 | cheap |
 
-Default turn model: `anthropic/claude-fable-5`
+Default turn model: `anthropic/claude-opus-4-8`
 Default cheap model: `anthropic/claude-haiku-4-5`
 
 `supportsTools: true`, `supportsStream: true`, `supportsCheapModel: true`
