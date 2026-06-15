@@ -52,6 +52,7 @@ import type {
   TurnEvent,
   TurnProviderOverride,
   SessionExternalTask,
+  SessionExternalTaskProvider,
   Workspace,
   WorkspaceId,
   WorkspaceIntegration,
@@ -79,11 +80,7 @@ import { DEFAULT_BRANCH_PREFIX } from '../features/settings/settings';
 import { AGENT_FEATURES } from '../shared/lib/features';
 import { type CreatedWorktree } from '../features/worktree/worktree';
 import { type SkillUpsertArgs } from '../features/skills/skills';
-import type {
-  ScriptRunResult,
-  ScriptRunRecord,
-  ScriptResultState,
-} from '../features/scripts/scripts';
+import type { ScriptRunResult, ScriptRunRecord } from '../features/scripts/scripts';
 import { type WorkflowUpsertArgs, type StepDefUpsertArgs } from '../features/workflows/workflows';
 import { type AgentKind } from '../features/session/agent-kind';
 import type { TerminalTab, TerminalTabId, TerminalTabStatus } from '../shared/types/terminal';
@@ -95,6 +92,8 @@ import { createBudgetSlice } from './slices/budget';
 import { createSkillsSlice } from './slices/skills';
 import { createDiffCommentsSlice } from './slices/diff-comments';
 import { createGithubSlice } from './slices/github';
+import { createGitlabMrSlice } from './slices/gitlab-mr';
+import type { GitlabMergeRequest } from '../features/integrations/gitlab/client';
 import { createIntegrationsSlice } from './slices/integrations';
 import { createSidebarSlice } from './slices/sidebar';
 import { createSessionViewSlice } from './slices/session-view';
@@ -127,6 +126,8 @@ import { createBootSlice } from './slices/boot';
 import { createUpdaterSlice } from './slices/updater';
 import { initialUpdaterState, type UpdaterState } from './slices/updater/state';
 import type { LinearViewer } from '../features/integrations/linear/client';
+import type { SentryProject } from '../features/integrations/sentry/client';
+import type { GitlabUser } from '../features/integrations/gitlab/client';
 
 export type BootPhase =
   | 'pending'
@@ -220,7 +221,6 @@ export type AppState = UpdaterState & {
   readonly scriptRuns: Readonly<
     Record<SessionId, Readonly<Record<WorkspaceScriptId, ScriptRunRecord>>>
   >;
-  readonly sessionScriptResult: Readonly<Record<SessionId, ScriptResultState | null>>;
   readonly phaseTemplates: Readonly<Record<WorkspaceId, ReadonlyArray<Workflow>>>;
   readonly stepLibrary: Readonly<Record<WorkspaceId, ReadonlyArray<StepDef>>>;
   readonly sessionWorkflows: Readonly<Record<SessionId, ReadonlyArray<Workflow>>>;
@@ -240,6 +240,7 @@ export type AppState = UpdaterState & {
   readonly sidebarProviderFilter: ReadonlyArray<ProviderId>;
   readonly githubStatus: GhTokenStatus | null;
   readonly sessionGithub: Readonly<Record<SessionId, SessionGithubState>>;
+  readonly sessionGitlabMr: Readonly<Record<SessionId, SessionGitlabMrState>>;
   readonly sessionPendingResolutions: Readonly<Record<SessionId, ReadonlyArray<PendingResolution>>>;
   readonly volatilePermissionAllows: ReadonlySet<string>;
   readonly agentModelOverride: Readonly<Record<AgentId, string>>;
@@ -256,6 +257,11 @@ export type AppState = UpdaterState & {
   readonly sessionPlans: Readonly<Record<SessionId, ReadonlyArray<PlanWithCount>>>;
   readonly planConsumptions: Readonly<Record<PlanId, ReadonlyArray<PlanConsumption>>>;
   readonly sessionOpenQuestions: Readonly<Record<SessionId, ReadonlyArray<OpenQuestion>>>;
+  readonly sessionAnsweredQuestions: Readonly<Record<SessionId, ReadonlyArray<OpenQuestion>>>;
+  readonly openQuestionScrollTarget: {
+    readonly agentId: AgentId;
+    readonly questionId: OpenQuestionId;
+  } | null;
   readonly sessionNudges: Readonly<Record<SessionId, SessionNudge | null>>;
   readonly sessionLoading: Readonly<Record<SessionId, SessionLoadingFlags>>;
   readonly sessionViewPrefs: Readonly<Record<WorkspaceId, SessionViewPrefs>>;
@@ -271,6 +277,13 @@ export type SessionLoadingFlags = {
   readonly slots: boolean;
   readonly plans: boolean;
   readonly summary: boolean;
+};
+
+export type SessionGitlabMrState = {
+  readonly mr: GitlabMergeRequest | null;
+  readonly fetchedAt: IsoDateTime | null;
+  readonly loading: boolean;
+  readonly error: string | null;
 };
 
 export type SessionGithubState = {
@@ -331,6 +344,15 @@ export type AppActions = {
   loadIntegrations(workspaceId: WorkspaceId): Promise<void>;
   connectLinear(workspaceId: WorkspaceId, token: string): Promise<LinearViewer>;
   disconnectLinear(workspaceId: WorkspaceId): Promise<void>;
+  connectSentry(
+    workspaceId: WorkspaceId,
+    token: string,
+    org: string,
+    project: string,
+  ): Promise<SentryProject>;
+  disconnectSentry(workspaceId: WorkspaceId): Promise<void>;
+  connectGitlab(workspaceId: WorkspaceId, host: string, token: string): Promise<GitlabUser>;
+  disconnectGitlab(workspaceId: WorkspaceId): Promise<void>;
   createSession(input: {
     workspaceId: WorkspaceId;
     goal: string;
@@ -342,7 +364,8 @@ export type AppActions = {
     autoRun?: boolean;
     firstAgentKind?: AgentKind;
     firstAgentModel?: string;
-    linearIssue?: {
+    externalTask?: {
+      provider: SessionExternalTaskProvider;
       externalId: string;
       identifier: string;
       url: string;
@@ -437,8 +460,6 @@ export type AppActions = {
     rows?: number,
   ): Promise<ScriptRunResult>;
   cancelScript(sessionId: SessionId, scriptId: WorkspaceScriptId): Promise<void>;
-  runWorkspaceScript(sessionId: SessionId, script: WorkspaceScript, cwd: string): Promise<void>;
-  dismissScriptResult(sessionId: SessionId): void;
   loadPhaseTemplates(workspaceId: WorkspaceId): Promise<void>;
   savePhaseTemplate(template: WorkflowUpsertArgs): Promise<Workflow>;
   deleteWorkflow(id: WorkflowId, workspaceId: WorkspaceId): Promise<void>;
@@ -550,6 +571,15 @@ export type AppActions = {
   markPrReady(sessionId: SessionId, prNumber?: number): Promise<void>;
   convertPrToDraft(sessionId: SessionId, prNumber?: number): Promise<void>;
   mergePr(sessionId: SessionId, prNumber?: number): Promise<void>;
+  refreshSessionMr(
+    sessionId: SessionId,
+    opts?: { force?: boolean; silent?: boolean },
+  ): Promise<void>;
+  createMrForSession(
+    sessionId: SessionId,
+    opts?: { title?: string; description?: string; targetBranch?: string; draft?: boolean },
+  ): Promise<void>;
+  mergeMrForSession(sessionId: SessionId): Promise<void>;
   closePr(sessionId: SessionId, prNumber?: number): Promise<void>;
   reopenPr(sessionId: SessionId, prNumber?: number): Promise<void>;
   editPr(
@@ -598,6 +628,9 @@ export type AppActions = {
   markNotificationsRead(): Promise<void>;
   clearNotifications(): Promise<void>;
   loadSessionOpenQuestions(sessionId: SessionId): Promise<void>;
+  loadSessionAnsweredQuestions(sessionId: SessionId): Promise<void>;
+  requestOpenQuestionScroll(target: { agentId: AgentId; questionId: OpenQuestionId }): void;
+  clearOpenQuestionScroll(): void;
   answerOpenQuestions(
     sessionId: SessionId,
     pairs: ReadonlyArray<{ id: OpenQuestionId; text: string; answer: string }>,
@@ -673,7 +706,6 @@ export const initialState: AppState = {
   skills: {},
   workspaceScripts: {},
   scriptRuns: {},
-  sessionScriptResult: {},
   phaseTemplates: {},
   stepLibrary: {},
   sessionWorkflows: {},
@@ -694,6 +726,7 @@ export const initialState: AppState = {
   sidebarProviderFilter: [],
   githubStatus: null,
   sessionGithub: {},
+  sessionGitlabMr: {},
   sessionPendingResolutions: {},
   volatilePermissionAllows: new Set<string>(),
   agentModelOverride: {},
@@ -711,6 +744,8 @@ export const initialState: AppState = {
   sessionNudges: {},
   planConsumptions: {},
   sessionOpenQuestions: {},
+  sessionAnsweredQuestions: {},
+  openQuestionScrollTarget: null,
   sessionLoading: {},
   sessionViewPrefs: {},
   terminalSessions: {},
@@ -730,6 +765,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   ...createSkillsSlice(set, get),
   ...createDiffCommentsSlice(set, get),
   ...createGithubSlice(set, get),
+  ...createGitlabMrSlice(set, get),
   ...createIntegrationsSlice(set, get),
   ...createSidebarSlice(set, get),
   ...createSessionViewSlice(set, get),

@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import type { GhTokenStatus, ProviderId, VerbosityLevel, WorkspaceId } from '@goodboy/types';
+import type {
+  GhTokenStatus,
+  GitlabIntegrationConfig,
+  LinearIntegrationConfig,
+  ProviderId,
+  SentryIntegrationConfig,
+  VerbosityLevel,
+  WorkspaceId,
+  WorkspaceIntegration,
+} from '@goodboy/types';
 import { DEFAULT_SESSION_PROVIDER_PREFERENCE } from '@goodboy/types';
 import { Button, FieldRow, cn } from '@goodboy/ui';
 import { Check, GitBranch, Loader2, Unplug } from 'lucide-react';
@@ -10,6 +19,8 @@ import { SkillsPanel } from '../../../../features/skills/components/SkillsPanel'
 import { ScriptsPanel } from '../../../../features/scripts';
 import { VerbositySelect } from '../../../../features/session/components/VerbositySelect';
 import { ConnectLinearDialog } from '../../../../features/integrations/linear/ConnectLinearDialog';
+import { ConnectSentryDialog } from '../../../../features/integrations/sentry/ConnectSentryDialog';
+import { ConnectGitlabDialog } from '../../../../features/integrations/gitlab/ConnectGitlabDialog';
 import { ConnectGithubDialog } from '../../../../features/integrations/github/ConnectGithubDialog';
 import { ghStatus } from '../../../../features/github/github';
 import { ToggleSwitch } from '../../../../shared/components/ToggleSwitch';
@@ -218,7 +229,7 @@ export const WorkspaceScopePanel = ({ workspaceId, initialSection, requestClose 
           <div ref={anchor('scout')} className="py-4 first:pt-0 last:pb-0">
             <FieldRow
               label="Parallel scouts"
-              help="Scouts split broad searches across parallel sub-scouts. Slightly more tokens, much faster on large codebases."
+              help="Scouts split broad searches across parallel sub-scouts. Much faster on large codebases."
             >
               <ToggleSwitch
                 label={scoutFanout ? 'On' : 'Off'}
@@ -236,6 +247,8 @@ export const WorkspaceScopePanel = ({ workspaceId, initialSection, requestClose 
 
           <div ref={anchor('integrations')} className="py-4 first:pt-0 last:pb-0">
             <LinearRow workspaceId={workspaceId} />
+            <SentryRow workspaceId={workspaceId} />
+            <GitlabRow workspaceId={workspaceId} />
           </div>
           <GithubRow workspaceId={workspaceId} />
 
@@ -319,14 +332,15 @@ export const WorkspaceScopePanel = ({ workspaceId, initialSection, requestClose 
 function LinearRow({ workspaceId }: { workspaceId: WorkspaceId }) {
   const integrations = useAppStore(useShallow((s) => s.workspaceIntegrations[workspaceId] ?? []));
   const linear = integrations.find((i) => i.provider === 'linear') ?? null;
+  const config = linear ? (linear.config as LinearIntegrationConfig) : null;
   const [open, setOpen] = useState(false);
 
   return (
     <FieldRow
       label="Linear"
       help={
-        linear
-          ? `Connected as ${linear.config.viewerName} · linear.app/${linear.config.workspaceUrlKey}`
+        config
+          ? `Connected as ${config.viewerName} · linear.app/${config.workspaceUrlKey}`
           : 'Pull issues assigned to you into session goals.'
       }
     >
@@ -334,6 +348,54 @@ function LinearRow({ workspaceId }: { workspaceId: WorkspaceId }) {
         {linear ? 'Manage' : 'Connect'}
       </Button>
       <ConnectLinearDialog workspaceId={workspaceId} open={open} onClose={() => setOpen(false)} />
+    </FieldRow>
+  );
+}
+
+function SentryRow({ workspaceId }: { workspaceId: WorkspaceId }) {
+  const integrations = useAppStore(useShallow((s) => s.workspaceIntegrations[workspaceId] ?? []));
+  const sentry =
+    (integrations.find((i) => i.provider === 'sentry') as
+      | (WorkspaceIntegration & { config: SentryIntegrationConfig })
+      | undefined) ?? null;
+  const [open, setOpen] = useState(false);
+
+  return (
+    <FieldRow
+      label="Sentry"
+      help={
+        sentry
+          ? `Connected to ${sentry.config.org}/${sentry.config.project}`
+          : 'Pull app issues into session goals.'
+      }
+    >
+      <Button variant={sentry ? 'ghost' : 'secondary'} size="sm" onClick={() => setOpen(true)}>
+        {sentry ? 'Manage' : 'Connect'}
+      </Button>
+      <ConnectSentryDialog workspaceId={workspaceId} open={open} onClose={() => setOpen(false)} />
+    </FieldRow>
+  );
+}
+
+function GitlabRow({ workspaceId }: { workspaceId: WorkspaceId }) {
+  const integrations = useAppStore(useShallow((s) => s.workspaceIntegrations[workspaceId] ?? []));
+  const gitlab = integrations.find((i) => i.provider === 'gitlab') ?? null;
+  const config = gitlab ? (gitlab.config as GitlabIntegrationConfig) : null;
+  const [open, setOpen] = useState(false);
+
+  return (
+    <FieldRow
+      label="GitLab"
+      help={
+        config
+          ? `Connected as ${config.userName} · ${config.host.replace(/^https?:\/\//, '')}`
+          : 'Pull issues assigned to you into session goals.'
+      }
+    >
+      <Button variant={gitlab ? 'ghost' : 'secondary'} size="sm" onClick={() => setOpen(true)}>
+        {gitlab ? 'Manage' : 'Connect'}
+      </Button>
+      <ConnectGitlabDialog workspaceId={workspaceId} open={open} onClose={() => setOpen(false)} />
     </FieldRow>
   );
 }

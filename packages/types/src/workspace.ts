@@ -101,7 +101,7 @@ export type WorkspaceScript = Readonly<{
   updatedAt: IsoDateTime;
 }>;
 
-export type WorkspaceIntegrationProvider = 'linear';
+export type WorkspaceIntegrationProvider = 'linear' | 'sentry' | 'gitlab';
 
 export type LinearIntegrationConfig = Readonly<{
   workspaceUrlKey: string;
@@ -109,17 +109,56 @@ export type LinearIntegrationConfig = Readonly<{
   viewerName: string;
 }>;
 
-export type WorkspaceIntegration = Readonly<{
+export type SentryIntegrationConfig = Readonly<{
+  org: string;
+  project: string;
+  projectName?: string;
+  orgName?: string;
+}>;
+
+export type GitlabIntegrationConfig = Readonly<{
+  userName: string;
+  userId: string;
+  host: string;
+}>;
+
+export type WorkspaceIntegrationConfig =
+  | LinearIntegrationConfig
+  | SentryIntegrationConfig
+  | GitlabIntegrationConfig;
+
+type WorkspaceIntegrationBase = Readonly<{
   id: WorkspaceIntegrationId;
   workspaceId: WorkspaceId;
-  provider: WorkspaceIntegrationProvider;
-  config: LinearIntegrationConfig;
   credentialKey: string;
   createdAt: IsoDateTime;
   updatedAt: IsoDateTime;
 }>;
 
-export type SessionExternalTaskProvider = 'linear';
+export type LinearWorkspaceIntegration = WorkspaceIntegrationBase &
+  Readonly<{
+    provider: 'linear';
+    config: LinearIntegrationConfig;
+  }>;
+
+export type SentryWorkspaceIntegration = WorkspaceIntegrationBase &
+  Readonly<{
+    provider: 'sentry';
+    config: SentryIntegrationConfig;
+  }>;
+
+export type GitlabWorkspaceIntegration = WorkspaceIntegrationBase &
+  Readonly<{
+    provider: 'gitlab';
+    config: GitlabIntegrationConfig;
+  }>;
+
+export type WorkspaceIntegration =
+  | LinearWorkspaceIntegration
+  | SentryWorkspaceIntegration
+  | GitlabWorkspaceIntegration;
+
+export type SessionExternalTaskProvider = 'linear' | 'sentry' | 'gitlab';
 
 export type SessionExternalTask = Readonly<{
   sessionId: SessionId;

@@ -5,6 +5,7 @@ mod db;
 mod editor;
 mod external_terminal;
 mod github;
+mod gitlab;
 mod linear;
 mod parallel_groups;
 mod path_env;
@@ -17,6 +18,7 @@ mod providers;
 mod repo;
 mod scripts;
 mod secrets;
+mod sentry;
 mod settings_overrides;
 mod skills;
 mod summarize;
@@ -57,6 +59,8 @@ pub fn run() {
   let terminal_registry = terminal::TerminalRegistry::new();
   let provider_lifecycle_registry = provider_lifecycle::ProviderLifecycleRegistry::new();
   let linear_token_cache = linear::LinearTokenCache::new();
+  let sentry_token_cache = sentry::SentryTokenCache::new();
+  let gitlab_token_cache = gitlab::GitlabTokenCache::new();
 
   tauri::Builder::default()
     .plugin(tauri_plugin_dialog::init())
@@ -71,6 +75,8 @@ pub fn run() {
     .manage(terminal_registry)
     .manage(provider_lifecycle_registry)
     .manage(linear_token_cache)
+    .manage(sentry_token_cache)
+    .manage(gitlab_token_cache)
     .setup(|app| {
       #[cfg(desktop)]
       app
@@ -101,6 +107,7 @@ pub fn run() {
       worktree::worktree_create,
       worktree::worktree_remove,
       worktree::worktree_list,
+      worktree::worktree_remote_url,
       worktree::worktree_exists,
       worktree::worktree_diff,
       worktree::worktree_changed_files,
@@ -209,6 +216,16 @@ pub fn run() {
       linear::linear_connect,
       linear::linear_disconnect,
       linear::linear_fetch_assigned_issues,
+      sentry::sentry_connect,
+      sentry::sentry_disconnect,
+      sentry::sentry_fetch_issues,
+      sentry::sentry_fetch_issue_detail,
+      gitlab::gitlab_connect,
+      gitlab::gitlab_disconnect,
+      gitlab::gitlab_fetch_assigned_issues,
+      gitlab::gitlab_mr_for_branch,
+      gitlab::gitlab_create_mr,
+      gitlab::gitlab_merge_mr,
     ])
     .run(tauri::generate_context!())
     .expect("error while running tauri application");
