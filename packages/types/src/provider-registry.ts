@@ -1,4 +1,4 @@
-export type ProviderId = 'anthropic' | 'cursor' | 'codex' | 'gemini';
+export type ProviderId = 'anthropic' | 'cursor' | 'codex' | 'gemini' | 'openrouter';
 
 export type ProviderConnectionState = 'connected' | 'installed_disconnected' | 'missing' | 'error';
 
@@ -49,4 +49,5 @@ export const PROVIDER_API_KEY_ENV: Record<ProviderId, string> = {
   cursor: 'CURSOR_API_KEY',
   codex: 'OPENAI_API_KEY',
   gemini: 'GEMINI_API_KEY',
+  openrouter: 'OPENROUTER_API_KEY',
 };
