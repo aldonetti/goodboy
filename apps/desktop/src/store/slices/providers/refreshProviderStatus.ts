@@ -13,6 +13,7 @@ export const refreshProviderStatus = (set: SetFn) => {
         cursor: state.cursorStatus,
         codex: state.codexStatus,
         gemini: state.geminiStatus,
+        openrouter: state.openrouterStatus,
       };
       return {
         providerStatus: status,

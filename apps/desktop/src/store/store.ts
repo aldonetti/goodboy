@@ -74,6 +74,7 @@ import {
   type ProviderAuthResults,
   type ProviderInfo,
   type ProviderStatus,
+  type OpenRouterModelInfo,
 } from '../features/providers/providers';
 import { type DetectedEditor } from '../shared/lib/editor';
 import { DEFAULT_BRANCH_PREFIX } from '../features/settings/settings';
@@ -192,7 +193,12 @@ export type AppState = UpdaterState & {
   readonly cursorStatus: ProviderStatus | null;
   readonly codexStatus: ProviderStatus | null;
   readonly geminiStatus: ProviderStatus | null;
+  readonly openrouterStatus: ProviderStatus | null;
   readonly authResults: ProviderAuthResults | null;
+  readonly openrouterModels: ReadonlyArray<OpenRouterModelInfo> | null;
+  readonly openrouterPricing: Readonly<
+    Record<string, { readonly prompt: number; readonly completion: number }>
+  >;
   readonly providers: ReadonlyArray<ProviderInfo>;
   readonly providerLifecycle: ProviderLifecycleMap;
   readonly providerCredentials: ReadonlyArray<ProviderCredential>;
@@ -330,6 +336,7 @@ export type AppActions = {
   saveSetting(key: string, value: string): Promise<void>;
   refreshProviderStatus(status: ProviderStatus): void;
   refreshProviders(): Promise<void>;
+  loadOpenRouterModels(): Promise<void>;
   installProvider(providerId: ProviderId): Promise<void>;
   loginProvider(providerId: ProviderId): Promise<void>;
   logoutProvider(providerId: ProviderId): Promise<void>;
@@ -682,8 +689,17 @@ export const initialState: AppState = {
   cursorStatus: null,
   codexStatus: null,
   geminiStatus: null,
+  openrouterStatus: null,
   authResults: null,
-  providers: buildProviderList({ anthropic: null, cursor: null, codex: null, gemini: null }),
+  openrouterModels: null,
+  openrouterPricing: {},
+  providers: buildProviderList({
+    anthropic: null,
+    cursor: null,
+    codex: null,
+    gemini: null,
+    openrouter: null,
+  }),
   providerLifecycle: INITIAL_LIFECYCLE_MAP,
   providerCredentials: [],
   hydrated: false,

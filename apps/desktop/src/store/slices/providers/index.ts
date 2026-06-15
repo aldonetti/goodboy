@@ -1,5 +1,6 @@
 import { cancelProviderLifecycle } from './cancelProviderLifecycle';
 import { installProvider } from './installProvider';
+import { loadOpenRouterModels } from './loadOpenRouterModels';
 import { loginProvider } from './loginProvider';
 import { logoutProvider } from './logoutProvider';
 import { refreshProviderStatus } from './refreshProviderStatus';
@@ -13,6 +14,7 @@ export const createProvidersSlice = (set: SetFn, get: GetFn) => {
   return {
     refreshProviderStatus: refreshProviderStatus(set),
     refreshProviders: refreshProviders(set),
+    loadOpenRouterModels: loadOpenRouterModels(set),
     installProvider: installProvider(set, get),
     loginProvider: loginProvider(set, get),
     logoutProvider: logoutProvider(set, get),
