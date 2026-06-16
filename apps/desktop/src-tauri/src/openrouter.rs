@@ -23,13 +23,265 @@ pub struct OpenRouterModelEntry {
     pub completion_price_per_token: f64,
 }
 
+use futures_util::StreamExt;
+
+async fn call_openrouter(
+    client: &reqwest::Client,
+    api_key: &str,
+    model: &str,
+    messages: &[serde_json::Value],
+    tools: &[serde_json::Value],
+) -> Result<reqwest::Response, String> {
+    let body = json!({
+        "model": model,
+        "messages": messages,
+        "tools": tools,
+        "stream": true,
+        "stream_options": { "include_usage": true }
+    });
+    client
+        .post("https://openrouter.ai/api/v1/chat/completions")
+        .header("Authorization", format!("Bearer {api_key}"))
+        .header("Content-Type", "application/json")
+        .header("HTTP-Referer", "https://goodboy.app")
+        .header("X-Title", "Goodboy")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+struct SseResult {
+    tool_calls: Vec<serde_json::Value>,
+    prompt_tokens: u64,
+    completion_tokens: u64,
+}
+
+async fn parse_sse_stream(
+    response: reqwest::Response,
+    cancel_rx: &mut tokio::sync::oneshot::Receiver<()>,
+    app: &AppHandle,
+    run_id: &str,
+) -> Result<SseResult, String> {
+    let mut stream = response.bytes_stream();
+    let mut buffer = String::new();
+    let mut tc_fragments: HashMap<usize, (String, String, String)> = HashMap::new();
+    let mut prompt_tokens = 0u64;
+    let mut completion_tokens = 0u64;
+
+    loop {
+        tokio::select! {
+            biased;
+            _ = &mut *cancel_rx => {
+                return Err("cancelled".to_string());
+            }
+            chunk = stream.next() => {
+                let Some(chunk) = chunk else { break };
+                let bytes = chunk.map_err(|e| e.to_string())?;
+                buffer.push_str(&String::from_utf8_lossy(&bytes));
+
+                while let Some(newline_pos) = buffer.find('\n') {
+                    let line = buffer[..newline_pos].trim_end_matches('\r').to_string();
+                    buffer.drain(..=newline_pos);
+
+                    if line.is_empty() || line == ": OPENROUTER PROCESSING" {
+                        continue;
+                    }
+                    if let Some(data) = line.strip_prefix("data: ") {
+                        if data == "[DONE]" {
+                            break;
+                        }
+                        let Ok(val) = serde_json::from_str::<serde_json::Value>(data) else {
+                            continue;
+                        };
+
+                        if let Some(usage) = val.get("usage") {
+                            prompt_tokens = usage.get("prompt_tokens").and_then(|v| v.as_u64()).unwrap_or(prompt_tokens);
+                            completion_tokens = usage.get("completion_tokens").and_then(|v| v.as_u64()).unwrap_or(completion_tokens);
+                        }
+
+                        let delta = val.pointer("/choices/0/delta");
+                        let Some(delta) = delta else { continue };
+
+                        if let Some(content) = delta.get("content").and_then(|v| v.as_str()) {
+                            if !content.is_empty() {
+                                emit_event(app, run_id, json!({
+                                    "kind": "assistant_text",
+                                    "runId": run_id,
+                                    "delta": content,
+                                    "at": now_iso()
+                                }));
+                            }
+                        }
+
+                        if let Some(tcs) = delta.get("tool_calls").and_then(|v| v.as_array()) {
+                            for tc in tcs {
+                                let idx = tc.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                                let entry = tc_fragments.entry(idx).or_insert_with(|| (String::new(), String::new(), String::new()));
+                                if let Some(id) = tc.get("id").and_then(|v| v.as_str()) {
+                                    entry.0 = id.to_string();
+                                }
+                                if let Some(name) = tc.pointer("/function/name").and_then(|v| v.as_str()) {
+                                    entry.1 = name.to_string();
+                                }
+                                if let Some(args) = tc.pointer("/function/arguments").and_then(|v| v.as_str()) {
+                                    entry.2.push_str(args);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut tool_calls: Vec<_> = tc_fragments.into_iter().collect();
+    tool_calls.sort_by_key(|(idx, _)| *idx);
+    let tool_calls = tool_calls.into_iter().map(|(_, (id, name, args))| {
+        json!({
+            "id": id,
+            "type": "function",
+            "function": { "name": name, "arguments": args }
+        })
+    }).collect();
+
+    Ok(SseResult { tool_calls, prompt_tokens, completion_tokens })
+}
+
 pub async fn run_turn(
-    _app: AppHandle,
+    app: AppHandle,
     args: SpawnArgs,
-    _registry: Arc<Mutex<HashMap<String, oneshot::Sender<()>>>>,
+    registry: Arc<Mutex<HashMap<String, oneshot::Sender<()>>>>,
     _mc: Arc<Mutex<Option<Vec<OpenRouterModelEntry>>>>,
 ) -> Result<(), String> {
-    Err(format!("OpenRouter run_turn not yet implemented for run {}", args.run_id))
+    let api_key = resolve_api_key().ok_or("No OpenRouter API key. Set OPENROUTER_API_KEY or add key in providers panel.")?;
+    let run_id = args.run_id.clone();
+    let model = args.model.clone();
+    let working_dir = args.working_dir.clone();
+    let permission_mode = args.permission_mode.clone().unwrap_or_else(|| "default".to_string());
+
+    let (cancel_tx, mut cancel_rx) = oneshot::channel::<()>();
+    {
+        let mut map = registry.lock().map_err(|_| "registry mutex poisoned")?;
+        map.insert(run_id.clone(), cancel_tx);
+    }
+
+    let client = reqwest::Client::new();
+    let tools = build_tool_schemas();
+
+    let system_content = args.system_prompt.as_deref().unwrap_or("").to_string();
+    let user_content = args.prompt.clone();
+    let mut messages: Vec<serde_json::Value> = Vec::new();
+    if !system_content.is_empty() {
+        messages.push(json!({ "role": "system", "content": system_content }));
+    }
+    messages.push(json!({ "role": "user", "content": user_content }));
+
+    let mut iteration = 0usize;
+    let result = loop {
+        if iteration >= 50 {
+            break Err("openrouter agent hit maximum tool-call rounds (50)".to_string());
+        }
+        iteration += 1;
+
+        let response = match call_openrouter(&client, &api_key, &model, &messages, &tools).await {
+            Ok(r) => r,
+            Err(e) => break Err(e),
+        };
+
+        if !response.status().is_success() {
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            let msg = if status.as_u16() == 401 {
+                format!("OpenRouter 401 Unauthorized: check your API key. {body}")
+            } else {
+                format!("OpenRouter API error {status}: {body}")
+            };
+            break Err(msg);
+        }
+
+        let sse = match parse_sse_stream(response, &mut cancel_rx, &app, &run_id).await {
+            Ok(r) => r,
+            Err(e) => break Err(e),
+        };
+
+        if sse.tool_calls.is_empty() {
+            emit_event(&app, &run_id, json!({
+                "kind": "usage",
+                "runId": run_id,
+                "usage": {
+                    "inputTokens": sse.prompt_tokens,
+                    "outputTokens": sse.completion_tokens,
+                    "cachedInputTokens": 0,
+                    "estimatedCostUsd": 0
+                },
+                "at": now_iso()
+            }));
+            emit_event(&app, &run_id, json!({
+                "kind": "done",
+                "runId": run_id,
+                "at": now_iso()
+            }));
+            break Ok(());
+        }
+
+        messages.push(json!({
+            "role": "assistant",
+            "content": null,
+            "tool_calls": sse.tool_calls
+        }));
+
+        let assistant_msg = messages.last().unwrap().clone();
+        let tcs = assistant_msg["tool_calls"].as_array().cloned().unwrap_or_default();
+        for tc in tcs {
+            let tool_use_id = tc["id"].as_str().unwrap_or("").to_string();
+            let tool_name = tc.pointer("/function/name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let args_str = tc.pointer("/function/arguments").and_then(|v| v.as_str()).unwrap_or("{}");
+            let input: serde_json::Value = serde_json::from_str(args_str).unwrap_or(serde_json::Value::Object(Default::default()));
+
+            emit_event(&app, &run_id, json!({
+                "kind": "tool_call_start",
+                "runId": run_id,
+                "toolUseId": tool_use_id,
+                "toolName": tool_name,
+                "input": input,
+                "at": now_iso()
+            }));
+
+            let output = execute_tool(&tool_name, &input, &working_dir, &permission_mode, &app, &run_id).await;
+
+            emit_event(&app, &run_id, json!({
+                "kind": "tool_call_end",
+                "runId": run_id,
+                "toolUseId": tool_use_id,
+                "output": output,
+                "isError": false,
+                "at": now_iso()
+            }));
+
+            messages.push(json!({
+                "role": "tool",
+                "tool_call_id": tool_use_id,
+                "content": output
+            }));
+        }
+    };
+
+    {
+        if let Ok(mut map) = registry.lock() {
+            map.remove(&run_id);
+        }
+    }
+
+    if let Err(ref e) = result {
+        emit_event(&app, &run_id, json!({
+            "kind": "error",
+            "runId": run_id,
+            "message": e,
+            "at": now_iso()
+        }));
+    }
+    result
 }
 
 pub fn resolve_api_key() -> Option<String> {
