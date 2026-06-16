@@ -181,6 +181,7 @@ export const runLifecycle = async (
         cursor: providerId === 'cursor' ? payload.status : state.cursorStatus,
         codex: providerId === 'codex' ? payload.status : state.codexStatus,
         gemini: providerId === 'gemini' ? payload.status : state.geminiStatus,
+        openrouter: providerId === 'openrouter' ? payload.status : state.openrouterStatus,
       };
       const authResults: ProviderAuthResults = {
         ...(state.authResults ?? {
@@ -188,6 +189,7 @@ export const runLifecycle = async (
           cursor: null,
           codex: null,
           gemini: null,
+          openrouter: null,
         }),
         [providerId]: payload.auth,
       };

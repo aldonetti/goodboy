@@ -32,6 +32,7 @@ const PROVIDER_LABELS: Record<ProviderId, string> = {
   cursor: 'cursor-agent',
   codex: 'OpenAI Codex',
   gemini: 'Google Gemini',
+  openrouter: 'OpenRouter',
 };
 
 function formatError(err: unknown): string {
@@ -55,7 +56,13 @@ function formatError(err: unknown): string {
   return String(err);
 }
 
-const PROVIDER_ORDER: ReadonlyArray<ProviderId> = ['anthropic', 'cursor', 'codex', 'gemini'];
+const PROVIDER_ORDER: ReadonlyArray<ProviderId> = [
+  'anthropic',
+  'cursor',
+  'codex',
+  'gemini',
+  'openrouter',
+];
 
 function pickDefaultProvider(connectedIds: ReadonlySet<ProviderId>): ProviderId {
   for (const id of PROVIDER_ORDER) {
@@ -82,6 +89,8 @@ function getCheapModel(providerId: ProviderId): string {
       return 'gpt-5.4-mini';
     case 'gemini':
       return 'gemini-2.5-flash';
+    case 'openrouter':
+      return 'anthropic/claude-haiku-4-5';
     default: {
       const _exhaustive: never = providerId;
       void _exhaustive;
@@ -100,6 +109,8 @@ function getDefaultBinary(providerId: ProviderId): string {
       return 'codex';
     case 'gemini':
       return 'gemini';
+    case 'openrouter':
+      return '';
     default: {
       const _exhaustive: never = providerId;
       void _exhaustive;

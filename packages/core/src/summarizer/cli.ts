@@ -111,6 +111,8 @@ function getDefaultBinary(providerId: ProviderId): string {
       return 'codex';
     case 'gemini':
       return 'gemini';
+    case 'openrouter':
+      throw new Error('OpenRouter does not support the summarizer CLI');
     default: {
       const _exhaustive: never = providerId;
       throw new Error(`unknown provider: ${_exhaustive}`);
@@ -237,6 +239,8 @@ function buildCliArgs(
       ];
     case 'gemini':
       return ['-m', model, '-p', `${systemPrompt}\n\n${userMessage}`];
+    case 'openrouter':
+      throw new Error('OpenRouter does not support the summarizer CLI');
     default: {
       const _exhaustive: never = providerId;
       throw new Error(`unknown provider: ${_exhaustive}`);

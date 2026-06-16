@@ -17,6 +17,20 @@ const ANTHROPIC_DOCS = 'https://docs.claude.com/en/docs/claude-code/overview';
 const CURSOR_DOCS = 'https://docs.cursor.com/en/cli/installation';
 const CODEX_DOCS = 'https://github.com/openai/codex#installation';
 const GEMINI_DOCS = 'https://github.com/google-gemini/gemini-cli#installation';
+const OPENROUTER_DOCS = 'https://openrouter.ai/docs';
+
+const OPENROUTER_PLACEHOLDER: ProviderGuide = {
+  headline: 'OpenRouter',
+  subscription: 'OpenRouter pay-per-token account at openrouter.ai.',
+  steps: [
+    {
+      title: 'API key only',
+      body: 'OpenRouter has no CLI to install. Paste your API key in the provider panel and Goodboy handles the rest.',
+    },
+  ],
+  docsUrl: OPENROUTER_DOCS,
+  docsLabel: 'OpenRouter docs',
+};
 
 const INSTALL_GUIDES: Record<ProviderId, ProviderGuide> = {
   anthropic: {
@@ -99,6 +113,7 @@ const INSTALL_GUIDES: Record<ProviderId, ProviderGuide> = {
     docsUrl: GEMINI_DOCS,
     docsLabel: 'Gemini CLI docs',
   },
+  openrouter: OPENROUTER_PLACEHOLDER,
 };
 
 const LOGIN_GUIDES: Record<ProviderId, ProviderGuide> = {
@@ -166,6 +181,7 @@ const LOGIN_GUIDES: Record<ProviderId, ProviderGuide> = {
     docsUrl: GEMINI_DOCS,
     docsLabel: 'Gemini CLI auth',
   },
+  openrouter: OPENROUTER_PLACEHOLDER,
 };
 
 const LOGOUT_GUIDES: Record<ProviderId, ProviderGuide> = {
@@ -217,6 +233,7 @@ const LOGOUT_GUIDES: Record<ProviderId, ProviderGuide> = {
     docsUrl: GEMINI_DOCS,
     docsLabel: 'Gemini CLI docs',
   },
+  openrouter: OPENROUTER_PLACEHOLDER,
 };
 
 export const guideFor = (

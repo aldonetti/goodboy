@@ -53,4 +53,13 @@ export const PROVIDER_LIFECYCLE_COMMANDS: Record<ProviderId, ProviderLifecycleCo
     login: 'gemini',
     logout: 'rm -f ~/.gemini/oauth_creds.json && echo "gemini credentials removed"',
   },
+  openrouter: {
+    install: {
+      darwin: 'echo "OpenRouter has no CLI to install"',
+      linux: 'echo "OpenRouter has no CLI to install"',
+      win32: 'echo "OpenRouter has no CLI to install"',
+    },
+    login: 'echo "Paste your OpenRouter API key in the provider panel"',
+    logout: 'echo "OpenRouter API key is cleared from the provider panel"',
+  },
 };
