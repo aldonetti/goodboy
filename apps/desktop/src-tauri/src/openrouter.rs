@@ -213,6 +213,262 @@ pub async fn list_openrouter_models(
     Ok(entries)
 }
 
+fn safe_path(working_dir: &str, rel_path: &str) -> Result<std::path::PathBuf, String> {
+    let base = std::path::Path::new(working_dir)
+        .canonicalize()
+        .map_err(|e| format!("invalid working dir: {e}"))?;
+    let full = base.join(rel_path);
+    let canonical = match full.canonicalize() {
+        Ok(p) => p,
+        Err(_) => {
+            let mut components = Vec::new();
+            for part in full.components() {
+                match part {
+                    std::path::Component::ParentDir => {
+                        if components.pop().is_none() {
+                            return Err("path traversal detected".to_string());
+                        }
+                    }
+                    std::path::Component::Normal(s) => components.push(s.to_owned()),
+                    std::path::Component::RootDir => components.clear(),
+                    _ => {}
+                }
+            }
+            let result: std::path::PathBuf = std::iter::once(std::path::Component::RootDir.as_os_str())
+                .chain(components.iter().map(|s| s.as_os_str()))
+                .collect();
+            result
+        }
+    };
+    if !canonical.starts_with(&base) {
+        return Err("path escapes working directory".to_string());
+    }
+    Ok(canonical)
+}
+
+fn apply_str_replace(content: &str, old_str: &str, new_str: &str) -> Result<String, String> {
+    if !content.contains(old_str) {
+        return Err("str_replace failed: old_str not found in file".to_string());
+    }
+    Ok(content.replacen(old_str, new_str, 1))
+}
+
+fn now_iso() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let d = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let secs = d.as_secs();
+    let millis = d.subsec_millis();
+    let s = secs % 60;
+    let m = (secs / 60) % 60;
+    let h = (secs / 3600) % 24;
+    let days_since_epoch = secs / 86400;
+    let year = 1970 + days_since_epoch / 365;
+    let day_of_year = days_since_epoch % 365;
+    let month = day_of_year / 30 + 1;
+    let day = day_of_year % 30 + 1;
+    format!("{year:04}-{month:02}-{day:02}T{h:02}:{m:02}:{s:02}.{millis:03}Z")
+}
+
+pub fn emit_event(app: &AppHandle, run_id: &str, event_json: serde_json::Value) {
+    let line = event_json.to_string();
+    let _ = app.emit(
+        EVENT_NAME,
+        TurnEventEnvelope {
+            run_id: run_id.to_string(),
+            event: TurnEventPayload::Line { line },
+        },
+    );
+}
+
+fn tool_read_file(path: &str, working_dir: &str) -> String {
+    match safe_path(working_dir, path) {
+        Err(e) => format!("error: {e}"),
+        Ok(p) => std::fs::read_to_string(&p)
+            .unwrap_or_else(|e| format!("error reading file: {e}")),
+    }
+}
+
+fn tool_write_file(path: &str, content: &str, working_dir: &str, app: &AppHandle, run_id: &str) -> String {
+    let full = match safe_path(working_dir, path) {
+        Err(e) => return format!("error: {e}"),
+        Ok(p) => p,
+    };
+    let edit_type = if full.exists() { "modify" } else { "create" };
+    if let Some(parent) = full.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    match std::fs::write(&full, content) {
+        Ok(()) => {
+            let rel = full.strip_prefix(working_dir).unwrap_or(&full).to_string_lossy();
+            emit_event(app, run_id, json!({
+                "kind": "file_edit",
+                "runId": run_id,
+                "path": rel,
+                "editType": edit_type,
+                "at": now_iso()
+            }));
+            format!("wrote {} bytes to {path}", content.len())
+        }
+        Err(e) => format!("error writing file: {e}"),
+    }
+}
+
+fn tool_str_replace(path: &str, old_str: &str, new_str: &str, working_dir: &str, app: &AppHandle, run_id: &str) -> String {
+    let full = match safe_path(working_dir, path) {
+        Err(e) => return format!("error: {e}"),
+        Ok(p) => p,
+    };
+    let content = match std::fs::read_to_string(&full) {
+        Ok(c) => c,
+        Err(e) => return format!("error reading file: {e}"),
+    };
+    match apply_str_replace(&content, old_str, new_str) {
+        Err(e) => e,
+        Ok(new_content) => {
+            match std::fs::write(&full, &new_content) {
+                Ok(()) => {
+                    let rel = full.strip_prefix(working_dir).unwrap_or(&full).to_string_lossy();
+                    emit_event(app, run_id, json!({
+                        "kind": "file_edit",
+                        "runId": run_id,
+                        "path": rel,
+                        "editType": "modify",
+                        "at": now_iso()
+                    }));
+                    "str_replace applied".to_string()
+                }
+                Err(e) => format!("error writing file: {e}"),
+            }
+        }
+    }
+}
+
+fn tool_bash(command: &str, permission_mode: &str, working_dir: &str) -> String {
+    if permission_mode != "bypassPermissions" {
+        return "bash execution is not available in this permission mode. Use write_file or str_replace to modify files.".to_string();
+    }
+    match std::process::Command::new("bash")
+        .arg("-c")
+        .arg(command)
+        .current_dir(working_dir)
+        .output()
+    {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let mut result = stdout.to_string();
+            if !stderr.is_empty() {
+                result.push_str(&format!("\nstderr: {stderr}"));
+            }
+            if !out.status.success() {
+                result.push_str(&format!("\nexited with code {}", out.status.code().unwrap_or(-1)));
+            }
+            result
+        }
+        Err(e) => format!("bash error: {e}"),
+    }
+}
+
+fn tool_list_directory(path: &str, working_dir: &str) -> String {
+    let full = match safe_path(working_dir, path) {
+        Err(e) => return format!("error: {e}"),
+        Ok(p) => p,
+    };
+    match std::fs::read_dir(&full) {
+        Err(e) => format!("error listing directory: {e}"),
+        Ok(entries) => {
+            let mut names: Vec<String> = entries
+                .filter_map(|e| e.ok())
+                .map(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                        format!("{name}/")
+                    } else {
+                        name
+                    }
+                })
+                .collect();
+            names.sort();
+            names.join("\n")
+        }
+    }
+}
+
+fn tool_search_files(pattern: &str, path: &str, recursive: bool, working_dir: &str) -> String {
+    let full = match safe_path(working_dir, path) {
+        Err(e) => return format!("error: {e}"),
+        Ok(p) => p,
+    };
+    let mut matches = Vec::new();
+    find_files_matching(&full, pattern, recursive, working_dir, &mut matches);
+    if matches.is_empty() {
+        "no matches".to_string()
+    } else {
+        matches.join("\n")
+    }
+}
+
+fn find_files_matching(dir: &std::path::Path, pattern: &str, recursive: bool, working_dir: &str, matches: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.filter_map(|e| e.ok()) {
+        let path = entry.path();
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if glob_matches(pattern, &name) {
+            let rel = path.strip_prefix(working_dir).unwrap_or(&path).to_string_lossy();
+            matches.push(rel.to_string());
+        }
+        if recursive && path.is_dir() {
+            find_files_matching(&path, pattern, recursive, working_dir, matches);
+        }
+    }
+}
+
+fn glob_matches(pattern: &str, name: &str) -> bool {
+    let pat: Vec<char> = pattern.chars().collect();
+    let nam: Vec<char> = name.chars().collect();
+    glob_match_inner(&pat, &nam)
+}
+
+fn glob_match_inner(pat: &[char], name: &[char]) -> bool {
+    match (pat.first(), name.first()) {
+        (None, None) => true,
+        (Some(&'*'), _) => {
+            glob_match_inner(&pat[1..], name)
+                || (!name.is_empty() && glob_match_inner(pat, &name[1..]))
+        }
+        (Some(&'?'), Some(_)) => glob_match_inner(&pat[1..], &name[1..]),
+        (Some(p), Some(n)) if p == n => glob_match_inner(&pat[1..], &name[1..]),
+        _ => false,
+    }
+}
+
+pub async fn execute_tool(
+    tool_name: &str,
+    input: &serde_json::Value,
+    working_dir: &str,
+    permission_mode: &str,
+    app: &AppHandle,
+    run_id: &str,
+) -> String {
+    let get_str = |key: &str| -> &str {
+        input.get(key).and_then(|v| v.as_str()).unwrap_or("")
+    };
+    match tool_name {
+        "read_file" => tool_read_file(get_str("path"), working_dir),
+        "write_file" => tool_write_file(get_str("path"), get_str("content"), working_dir, app, run_id),
+        "str_replace" => tool_str_replace(
+            get_str("path"), get_str("old_str"), get_str("new_str"), working_dir, app, run_id,
+        ),
+        "bash" => tool_bash(get_str("command"), permission_mode, working_dir),
+        "list_directory" => tool_list_directory(get_str("path"), working_dir),
+        "search_files" => {
+            let recursive = input.get("recursive").and_then(|v| v.as_bool()).unwrap_or(true);
+            tool_search_files(get_str("pattern"), get_str("path"), recursive, working_dir)
+        }
+        unknown => format!("unknown tool: {unknown}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,5 +498,38 @@ mod tests {
         for schema in build_tool_schemas() {
             assert_eq!(schema.get("type").and_then(|v| v.as_str()), Some("function"));
         }
+    }
+
+    #[test]
+    fn path_safety_blocks_traversal() {
+        let result = safe_path("/working", "../etc/passwd");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn path_safety_allows_valid_path() {
+        let tmp = std::env::temp_dir();
+        let working = tmp.to_string_lossy().to_string();
+        let result = safe_path(&working, "src/main.rs");
+        assert!(result.is_ok(), "got: {:?}", result.err());
+        let expected = std::path::Path::new(&working)
+            .canonicalize()
+            .unwrap()
+            .join("src/main.rs");
+        assert_eq!(result.unwrap(), expected);
+    }
+
+    #[test]
+    fn str_replace_fails_when_old_not_found() {
+        let content = "hello world";
+        let result = apply_str_replace(content, "goodbye", "hi");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn str_replace_replaces_first_occurrence() {
+        let content = "hello hello";
+        let result = apply_str_replace(content, "hello", "bye").unwrap();
+        assert_eq!(result, "bye hello");
     }
 }
