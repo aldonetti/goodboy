@@ -566,7 +566,7 @@ export const ChatInput = ({ session, providerDisconnected = false }: Props) => {
     ? 'override disabled in session settings'
     : undefined;
 
-  const providerCandidates: ReadonlyArray<ProviderId> = ['anthropic', 'cursor', 'codex', 'gemini'];
+  const providerCandidates: ReadonlyArray<ProviderId> = ['anthropic', 'cursor', 'codex', 'gemini', 'openrouter'];
 
   const modelCandidates = useMemo<ReadonlyArray<string>>(() => {
     const ids = new Set(providerModels.map((m) => m.id));
