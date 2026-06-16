@@ -209,6 +209,44 @@ gemini-cli does not ship a stable `auth status` subcommand. Goodboy probes a few
 
 ---
 
+## OpenRouter
+
+OpenRouter provides access to 300+ AI models (Llama, DeepSeek, Mistral, GPT-5, Qwen, etc.) via a single pay-per-token API. Unlike the other providers in this list, OpenRouter has no local CLI to install — Goodboy talks to `https://openrouter.ai` directly from the Rust shell and streams responses over the existing `turn_event` channel.
+
+### Setup
+
+1. Get an API key at <https://openrouter.ai/keys>.
+2. Open **Settings → Providers → OpenRouter**.
+3. Paste your key and click **Save**. Goodboy stores it in the OS keychain via `secret_set`.
+4. The connection status changes to **Connected**.
+
+Alternatively, set the `OPENROUTER_API_KEY` environment variable before launching Goodboy. The env var takes precedence over the keychain entry.
+
+### Default models
+
+A curated selection of recommended models is always available. After connecting, Goodboy fetches the full model catalog from OpenRouter (~300 models) with per-token pricing.
+
+- **Turn**: `anthropic/claude-opus-4-8` (default), `anthropic/claude-sonnet-4-6`, `openai/gpt-5`, `meta-llama/llama-4-maverick`, `deepseek/deepseek-r1-0528`, `x-ai/grok-3-beta`, `mistralai/mistral-medium-3`, `qwen/qwen3-235b-a22b`.
+- **Cheap**: `anthropic/claude-haiku-4-5` (default), `meta-llama/llama-4-scout`, `deepseek/deepseek-chat-v3-0324`, `openai/gpt-5-mini`.
+
+### How turns run
+
+The Rust side issues a streaming POST to `https://openrouter.ai/api/v1/chat/completions` with `stream: true` and a set of six tool functions (`read_file`, `write_file`, `str_replace`, `bash`, `list_directory`, `search_files`). The agentic loop is bounded at 50 iterations; the same `turn_cancel` Tauri command cancels both CLI-based and HTTP-based turns via the `OpenRouterRegistry` of oneshot senders.
+
+The `bash` tool is gated on `bypassPermissions` mode; in any other mode the LLM receives a fallback message and must use `write_file` or `str_replace` to mutate files.
+
+### Troubleshooting
+
+- **401 Unauthorized in chat**: Your API key is invalid or expired. Clear it in the providers panel (Disconnect) and paste a new one.
+- **Model not available**: Some models require OpenRouter subscription tiers. Check <https://openrouter.ai/models> for availability.
+- **No models in the picker**: Confirm the API key is set (env var or keychain) and the openrouter provider shows as Connected. The curated list is always available; the full catalog only loads after a successful key save.
+
+### Disconnect
+
+OpenRouter has no OAuth flow. Clicking **Disconnect** in the providers panel calls `secret_delete` on the keychain entry. Set the env var again to re-enable.
+
+---
+
 ## Multi-account
 
 A common setup: Claude Pro on `personal@example.com` and Claude Team on `work@example.com`. Each session in Goodboy targets one active identity per provider.
