@@ -300,6 +300,7 @@ function OpenRouterKeyInput({ onSaved }: { readonly onSaved: () => Promise<void>
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const loadOpenRouterModels = useAppStore((s) => s.loadOpenRouterModels);
 
   const handleSave = async () => {
     if (!key.trim()) return;
@@ -309,6 +310,7 @@ function OpenRouterKeyInput({ onSaved }: { readonly onSaved: () => Promise<void>
       await invoke('secret_set', { key: 'openrouter_api_key', value: key.trim() });
       setKey('');
       await onSaved();
+      await loadOpenRouterModels();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
