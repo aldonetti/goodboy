@@ -95,15 +95,29 @@ downloads it and relaunches; Homebrew users can also
 ## Run it
 
 ```bash
+command -v node >/dev/null || brew install node
+command -v pnpm >/dev/null || npm install -g pnpm
+test -f "$HOME/.cargo/env" && . "$HOME/.cargo/env"
+command -v cargo >/dev/null || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal
+. "$HOME/.cargo/env"
 pnpm install
+pnpm tauri:dev
+```
 
-pnpm tauri:dev      # hot reload, fastest to iterate
-pnpm tauri:build    # produces an installable binary in apps/desktop/src-tauri/target/release/bundle/
+For a local unsigned production bundle:
+
+```bash
+. "$HOME/.cargo/env"
+pnpm --filter @goodboy/desktop tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
 ```
 
 Needs **Node ≥ 20**, **pnpm ≥ 10** and a working **Rust** toolchain (Tauri
 shells out to `cargo`). Platform prereqs:
 <https://v2.tauri.app/start/prerequisites/>.
+
+`pnpm tauri:build` is the signed release build path. It requires
+`TAURI_SIGNING_PRIVATE_KEY` because updater artifacts are enabled in
+`tauri.conf.json`.
 
 Hacking on the app itself? The dev-loop notes live in
 [apps/desktop/README.md](./apps/desktop/README.md).

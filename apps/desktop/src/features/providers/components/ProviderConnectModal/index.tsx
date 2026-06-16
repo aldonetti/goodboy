@@ -11,6 +11,7 @@ import { StatusPill } from '../ProviderLifecycleTile/StatusPill';
 import { Stepper } from '../ProviderLifecycleTile/Stepper';
 import { EscapeHatch } from './EscapeHatch';
 import { GuidePanel } from './GuidePanel';
+import { OpenRouterKeyModal } from './OpenRouterKeyModal';
 import { EmptyTerminalPlaceholder, HelperNote, useProviderConnect } from './useProviderConnect';
 
 type Props = {
@@ -39,6 +40,11 @@ export const ProviderConnectModal = ({ providerId, initialAction, onClose }: Pro
       </Dialog>
     );
   }
+
+  if (target === 'openrouter') {
+    return <OpenRouterKeyModal open={open} onClose={onClose} />;
+  }
+
   return (
     <ModalBody providerId={target} initialAction={pinnedAction} open={open} onClose={onClose} />
   );

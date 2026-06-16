@@ -9,7 +9,13 @@ import { StatusPill } from '../../../providers/components/ProviderLifecycleTile/
 import { ProviderConnectModal } from '../../../providers/components/ProviderConnectModal';
 import type { ProviderLifecyclePhase } from '../../../../store/slices/providers';
 
-const PROVIDER_ORDER: ReadonlyArray<ProviderId> = ['anthropic', 'codex', 'cursor', 'gemini'];
+const PROVIDER_ORDER: ReadonlyArray<ProviderId> = [
+  'anthropic',
+  'codex',
+  'cursor',
+  'gemini',
+  'openrouter',
+];
 
 type ConnectTarget = { readonly providerId: ProviderId; readonly action: ProviderLifecycleAction };
 
@@ -88,9 +94,11 @@ function ProviderRow({
         <Button
           size="sm"
           variant="secondary"
-          onClick={() => onConnect({ providerId: info.id, action })}
+          onClick={() =>
+            onConnect({ providerId: info.id, action: info.id === 'openrouter' ? 'login' : action })
+          }
         >
-          Connect
+          {info.id === 'openrouter' ? 'Set API key' : 'Connect'}
         </Button>
       )}
     </li>

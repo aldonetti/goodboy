@@ -108,8 +108,16 @@ function Detail({
                 onRetry={() => void onRefresh()}
                 retrying={refreshing}
               />
-            ) : id === 'openrouter' && info.connection !== 'connected' ? (
-              <OpenRouterKeyInput onSaved={onRefresh} />
+            ) : id === 'openrouter' ? (
+              <OpenRouterKeyInput
+                onSaved={onRefresh}
+                isConnected={info.connection === 'connected'}
+                identity={info.identity}
+                onDisconnect={async () => {
+                  await invoke('secret_delete', { key: 'openrouter_api_key' });
+                  void onRefresh();
+                }}
+              />
             ) : info.connection === 'missing' ? (
               <EmptyCard
                 icon={Download}
@@ -295,9 +303,20 @@ function ErrorCard({
   );
 }
 
-function OpenRouterKeyInput({ onSaved }: { readonly onSaved: () => Promise<void> }) {
+function OpenRouterKeyInput({
+  onSaved,
+  isConnected,
+  identity,
+  onDisconnect,
+}: {
+  readonly onSaved: () => Promise<void>;
+  readonly isConnected: boolean;
+  readonly identity: string | null;
+  readonly onDisconnect: () => Promise<void>;
+}) {
   const [key, setKey] = useState('');
   const [saving, setSaving] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const loadOpenRouterModels = useAppStore((s) => s.loadOpenRouterModels);
@@ -318,9 +337,31 @@ function OpenRouterKeyInput({ onSaved }: { readonly onSaved: () => Promise<void>
     }
   };
 
+  const handleDisconnect = async () => {
+    setDisconnecting(true);
+    setError(null);
+    try {
+      await onDisconnect();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDisconnecting(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-border-soft bg-muted/20 p-4">
-      <p className="text-sm text-muted-foreground">Paste your OpenRouter API key to connect.</p>
+      {isConnected ? (
+        <div className="flex items-center gap-2">
+          <span className="size-2 shrink-0 rounded-full bg-success" aria-hidden />
+          <span className="truncate text-sm font-medium text-foreground">
+            {identity ?? 'connected'}
+          </span>
+          <span className="text-2xs text-muted-foreground">connected</span>
+        </div>
+      ) : (
+        <p className="text-sm text-muted-foreground">Paste your OpenRouter API key to connect.</p>
+      )}
       <div className="flex gap-2">
         <input
           ref={inputRef}
@@ -341,9 +382,19 @@ function OpenRouterKeyInput({ onSaved }: { readonly onSaved: () => Promise<void>
           disabled={saving || !key.trim()}
           className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
         >
-          {saving ? 'Saving…' : 'Save'}
+          {saving ? 'Saving…' : isConnected ? 'Update key' : 'Save'}
         </button>
       </div>
+      {isConnected ? (
+        <button
+          type="button"
+          onClick={() => void handleDisconnect()}
+          disabled={disconnecting}
+          className="self-start rounded-md border px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:border-danger/40 hover:bg-danger/10 hover:text-danger disabled:opacity-50"
+        >
+          {disconnecting ? 'Disconnecting…' : 'Disconnect'}
+        </button>
+      ) : null}
       {error && <p className="text-sm text-destructive">{error}</p>}
     </div>
   );

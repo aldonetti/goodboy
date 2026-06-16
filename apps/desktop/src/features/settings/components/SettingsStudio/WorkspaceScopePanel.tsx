@@ -41,6 +41,7 @@ const WORKSPACE_PROVIDER_OPTIONS: ReadonlyArray<ProviderId> = [
   'cursor',
   'codex',
   'gemini',
+  'openrouter',
 ];
 
 export const WorkspaceScopePanel = ({ workspaceId, initialSection, requestClose }: Props) => {
