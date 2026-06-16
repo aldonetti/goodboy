@@ -7,6 +7,7 @@ mod external_terminal;
 mod github;
 mod gitlab;
 mod linear;
+mod openrouter;
 mod parallel_groups;
 mod path_env;
 mod permissions;
@@ -77,6 +78,8 @@ pub fn run() {
     .manage(linear_token_cache)
     .manage(sentry_token_cache)
     .manage(gitlab_token_cache)
+    .manage(openrouter::OpenRouterRegistry::default())
+    .manage(openrouter::ModelCache::default())
     .setup(|app| {
       #[cfg(desktop)]
       app
@@ -126,6 +129,7 @@ pub fn run() {
       providers::get_gemini_status,
       providers::refresh_gemini_status,
       providers::check_provider_auth,
+      providers::get_openrouter_status,
       provider_credentials::provider_api_key_validate,
       provider_lifecycle::provider_lifecycle_run,
       provider_lifecycle::provider_lifecycle_write,

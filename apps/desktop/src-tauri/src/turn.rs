@@ -55,7 +55,7 @@ impl TurnRegistry {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpawnArgs {
     pub run_id: String,
@@ -84,6 +84,8 @@ pub struct SpawnArgs {
     pub api_key_env: Option<String>,
     #[serde(default)]
     pub credential_id: Option<String>,
+    #[serde(default)]
+    pub provider: Option<String>,   // "openrouter" triggers HTTP loop
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -331,11 +333,34 @@ pub(crate) fn spawn_one(
 }
 
 #[tauri::command]
-pub fn turn_spawn(
+pub async fn turn_spawn(
     app: AppHandle,
     state: State<'_, TurnRegistry>,
+    or_registry: State<'_, crate::openrouter::OpenRouterRegistry>,
+    mc: State<'_, crate::openrouter::ModelCache>,
     args: SpawnArgs,
 ) -> Result<String, TurnError> {
+    if args.provider.as_deref() == Some("openrouter") {
+        let run_id = args.run_id.clone();
+        let app_clone = app.clone();
+        let registry_arc = Arc::clone(&or_registry.0);
+        let mc_arc = Arc::clone(&mc.0);
+        let app_for_err = app.clone();
+        let run_id_for_err = run_id.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = crate::openrouter::run_turn(app_clone, args, registry_arc, mc_arc).await {
+                let _ = app_for_err.emit(
+                    EVENT_NAME,
+                    TurnEventEnvelope {
+                        run_id: run_id_for_err,
+                        event: TurnEventPayload::Error { message: e },
+                    },
+                );
+            }
+        });
+        return Ok(run_id);
+    }
+
     let binary = args.binary.as_deref().unwrap_or("claude");
     let permission_mode = args
         .permission_mode
@@ -371,17 +396,27 @@ pub fn turn_list_live(state: State<'_, TurnRegistry>) -> Result<Vec<String>, Tur
 }
 
 #[tauri::command]
-pub fn turn_cancel(state: State<'_, TurnRegistry>, run_id: String) -> Result<(), TurnError> {
+pub fn turn_cancel(
+    state: State<'_, TurnRegistry>,
+    or_registry: State<'_, crate::openrouter::OpenRouterRegistry>,
+    run_id: String,
+) -> Result<(), TurnError> {
+    // Cancel OpenRouter async loop if present
+    if let Ok(mut or_map) = or_registry.0.lock() {
+        if let Some(tx) = or_map.remove(&run_id) {
+            let _ = tx.send(());
+        }
+    }
+
     let map = state.0.lock().map_err(|_| TurnError::Poisoned)?;
-    let slot = map
-        .get(&run_id)
-        .cloned()
-        .ok_or_else(|| TurnError::NotFound(run_id.clone()))?;
+    let slot = map.get(&run_id).cloned();
     drop(map);
 
-    if let Ok(mut guard) = slot.lock() {
-        if let Some(child) = guard.as_mut() {
-            let _ = child.kill();
+    if let Some(slot) = slot {
+        if let Ok(mut guard) = slot.lock() {
+            if let Some(child) = guard.as_mut() {
+                let _ = child.kill();
+            }
         }
     }
     Ok(())
@@ -646,6 +681,20 @@ mod tests {
         let cli_codex = build_provider_cli_args("codex", &args);
         assert!(!cli_cursor.iter().any(|a| a == "--resume" || a == "--append-system-prompt"));
         assert!(!cli_codex.iter().any(|a| a == "--resume" || a == "--append-system-prompt"));
+    }
+
+    #[test]
+    fn spawn_args_deserializes_provider_field() {
+        let json = r#"{"runId":"r1","model":"m","workingDir":"/tmp","prompt":"hi","provider":"openrouter"}"#;
+        let args: SpawnArgs = serde_json::from_str(json).unwrap();
+        assert_eq!(args.provider.as_deref(), Some("openrouter"));
+    }
+
+    #[test]
+    fn spawn_args_provider_defaults_to_none() {
+        let json = r#"{"runId":"r1","model":"m","workingDir":"/tmp","prompt":"hi"}"#;
+        let args: SpawnArgs = serde_json::from_str(json).unwrap();
+        assert_eq!(args.provider, None);
     }
 
     #[test]
