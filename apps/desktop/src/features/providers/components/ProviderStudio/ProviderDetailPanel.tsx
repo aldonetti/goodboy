@@ -1,4 +1,5 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { cn, Divider, SectionHeader } from '@goodboy/ui';
 import {
   ArrowRight,
@@ -107,6 +108,8 @@ function Detail({
                 onRetry={() => void onRefresh()}
                 retrying={refreshing}
               />
+            ) : id === 'openrouter' && info.connection !== 'connected' ? (
+              <OpenRouterKeyInput onSaved={onRefresh} />
             ) : info.connection === 'missing' ? (
               <EmptyCard
                 icon={Download}
@@ -288,6 +291,58 @@ function ErrorCard({
       >
         <RotateCw size={12} className={retrying ? 'animate-spin' : undefined} aria-hidden /> Retry
       </button>
+    </div>
+  );
+}
+
+function OpenRouterKeyInput({ onSaved }: { readonly onSaved: () => Promise<void> }) {
+  const [key, setKey] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const handleSave = async () => {
+    if (!key.trim()) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await invoke('secret_set', { key: 'openrouter_api_key', value: key.trim() });
+      setKey('');
+      await onSaved();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border border-border-soft bg-muted/20 p-4">
+      <p className="text-sm text-muted-foreground">Paste your OpenRouter API key to connect.</p>
+      <div className="flex gap-2">
+        <input
+          ref={inputRef}
+          type="password"
+          value={key}
+          onChange={(e) => setKey(e.target.value)}
+          placeholder="sk-or-..."
+          aria-label="OpenRouter API key"
+          autoComplete="off"
+          className="min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground outline-none placeholder:text-muted-foreground/50 focus-visible:border-primary focus-visible:ring-1 focus-visible:ring-primary/40"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void handleSave();
+          }}
+        />
+        <button
+          type="button"
+          onClick={() => void handleSave()}
+          disabled={saving || !key.trim()}
+          className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+        >
+          {saving ? 'Saving…' : 'Save'}
+        </button>
+      </div>
+      {error && <p className="text-sm text-destructive">{error}</p>}
     </div>
   );
 }
