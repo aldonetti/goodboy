@@ -516,7 +516,11 @@ export const sendTurn = (set: SetFn, get: GetFn) => {
       resolvedPrompt = `${contextPreamble}\n\n${resolvedPrompt}`;
     }
 
-    const needsTextHistory = provider === 'cursor' || provider === 'codex' || provider === 'gemini';
+    const needsTextHistory =
+      provider === 'cursor' ||
+      provider === 'codex' ||
+      provider === 'gemini' ||
+      provider === 'openrouter';
     if (needsTextHistory) {
       const priorTranscripts = get().transcripts[activeAgentId] ?? [];
       const priorTurns = buildPriorTurnsBlock(priorTranscripts, 8000);
