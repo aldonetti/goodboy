@@ -130,6 +130,7 @@ pub fn run() {
       providers::refresh_gemini_status,
       providers::check_provider_auth,
       providers::get_openrouter_status,
+      openrouter::list_openrouter_models,
       provider_credentials::provider_api_key_validate,
       provider_lifecycle::provider_lifecycle_run,
       provider_lifecycle::provider_lifecycle_write,
