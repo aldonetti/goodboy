@@ -585,6 +585,48 @@ pub fn refresh_gemini_status(state: State<'_, GeminiState>) -> ProviderStatus {
     next
 }
 
+fn resolve_openrouter_api_key() -> Option<String> {
+    // 1. Environment variable
+    if let Ok(key) = std::env::var("OPENROUTER_API_KEY") {
+        if !key.is_empty() {
+            return Some(key);
+        }
+    }
+    // 2. Keychain
+    crate::secrets::read("openrouter_api_key")
+        .ok()
+        .flatten()
+        .filter(|k| !k.is_empty())
+}
+
+pub(crate) fn check_openrouter_auth() -> AuthState {
+    match resolve_openrouter_api_key() {
+        Some(key) => {
+            let last4 = key.chars().rev().take(4).collect::<String>().chars().rev().collect::<String>();
+            AuthState {
+                state: AuthStateKind::Connected,
+                identity: Some(format!("sk-or-…{last4}")),
+            }
+        }
+        None => AuthState {
+            state: AuthStateKind::Disconnected,
+            identity: None,
+        },
+    }
+}
+
+#[tauri::command]
+pub fn get_openrouter_status() -> ProviderStatus {
+    let available = resolve_openrouter_api_key().is_some();
+    ProviderStatus {
+        id: "openrouter".to_string(),
+        binary: String::new(),
+        available,
+        version: None,
+        error: None,
+    }
+}
+
 // Sync entry point for callers that already run on a blocking thread (e.g.
 // the lifecycle PTY exit handler in provider_lifecycle.rs). Kept private so
 // only the async Tauri command shape leaks into the JS surface.
@@ -594,6 +636,7 @@ pub(crate) fn check_provider_auth_blocking(provider_id: &str) -> AuthState {
         "cursor" => check_cursor_auth(),
         "codex" => check_codex_auth(),
         "gemini" => check_gemini_auth(),
+        "openrouter" => check_openrouter_auth(),
         _ => AuthState {
             state: AuthStateKind::Unknown,
             identity: None,
