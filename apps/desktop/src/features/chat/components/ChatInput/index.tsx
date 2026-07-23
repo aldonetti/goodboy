@@ -92,6 +92,8 @@ export const ChatInput = ({ session, providerDisconnected = false }: Props) => {
   const connectedProviders = useAppStore(
     useShallow((s) => s.providers.filter((p) => p.connection === 'connected')),
   );
+  const openrouterModels = useAppStore((s) => s.openrouterModels);
+  const openrouterFavoriteModels = useAppStore((s) => s.openrouterFavoriteModels);
   const sessionWorktree = useAppStore((s) => (s.sessionWorktrees[session.id] ?? [])[0] ?? null);
   const loadScripts = useAppStore((s) => s.loadScripts);
   const loadPhaseTemplates = useAppStore((s) => s.loadPhaseTemplates);
@@ -215,7 +217,30 @@ export const ChatInput = ({ session, providerDisconnected = false }: Props) => {
     (effectiveProvider === defaultProvider ? defaultModel : getDefaultTurnModel(effectiveProvider));
   const effectiveEffort = clampEffort(effectiveModel, effort);
 
-  const providerModels = PROVIDER_CAPABILITIES[effectiveProvider].models;
+  const baseCaps = PROVIDER_CAPABILITIES[effectiveProvider].models;
+  const providerModels =
+    effectiveProvider === 'openrouter' && openrouterFavoriteModels?.length
+      ? [
+          ...openrouterFavoriteModels
+            .filter((id) => !baseCaps.some((m) => m.id === id))
+            .map((id) => {
+              const m = openrouterModels?.find((x) => x.id === id);
+              return {
+                id,
+                tier: 'turn' as const,
+                contextWindow: m?.contextLength ?? 200_000,
+                family: 'other' as const,
+                subfamily: null,
+                label: m?.name ?? id,
+                variantLabel: m?.name ?? id.split('/').pop() ?? id,
+                costTier: 'mid' as const,
+                weight: 10,
+                effort: null,
+              };
+            }),
+          ...baseCaps,
+        ]
+      : baseCaps;
 
   const providerChanged = selectedProvider !== null && selectedProvider !== defaultProvider;
   const modelChanged = selectedModel !== null && selectedModel !== defaultModel;
@@ -566,7 +591,13 @@ export const ChatInput = ({ session, providerDisconnected = false }: Props) => {
     ? 'override disabled in session settings'
     : undefined;
 
-  const providerCandidates: ReadonlyArray<ProviderId> = ['anthropic', 'cursor', 'codex', 'gemini', 'openrouter'];
+  const providerCandidates: ReadonlyArray<ProviderId> = [
+    'anthropic',
+    'cursor',
+    'codex',
+    'gemini',
+    'openrouter',
+  ];
 
   const modelCandidates = useMemo<ReadonlyArray<string>>(() => {
     const ids = new Set(providerModels.map((m) => m.id));
@@ -893,6 +924,7 @@ export const ChatInput = ({ session, providerDisconnected = false }: Props) => {
                 onSelectEffort={setEffort}
                 onSelectVerbosity={setVerbosity}
                 onResetToDefault={onResetTurnOverride}
+                openrouterModels={openrouterModels}
               />
             </div>
           </div>
