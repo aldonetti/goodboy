@@ -229,6 +229,20 @@ A curated selection of recommended models is always available. After connecting,
 - **Turn**: `anthropic/claude-opus-4-8` (default), `anthropic/claude-sonnet-4-6`, `openai/gpt-5`, `meta-llama/llama-4-maverick`, `deepseek/deepseek-r1-0528`, `x-ai/grok-3-beta`, `mistralai/mistral-medium-3`, `qwen/qwen3-235b-a22b`.
 - **Cheap**: `anthropic/claude-haiku-4-5` (default), `meta-llama/llama-4-scout`, `deepseek/deepseek-chat-v3-0324`, `openai/gpt-5-mini`.
 
+### Modelli preferiti
+
+Dopo aver connesso OpenRouter, puoi selezionare i tuoi modelli preferiti dal pannello
+**Settings → Providers → OpenRouter → Favorite Models**. I modelli preferiti appaiono
+in cima al selettore modelli nella chat, insieme alla lista curata predefinita.
+
+Per aggiungere un modello ai preferiti:
+
+1. Vai su **Settings → Providers → OpenRouter**.
+2. Nella sezione **Favorite Models**, cerca il modello desiderato.
+3. Clicca l'icona a stella per aggiungerlo ai preferiti.
+
+I preferiti vengono salvati automaticamente e persistono tra un riavvio e l'altro.
+
 ### How turns run
 
 The Rust side issues a streaming POST to `https://openrouter.ai/api/v1/chat/completions` with `stream: true` and a set of six tool functions (`read_file`, `write_file`, `str_replace`, `bash`, `list_directory`, `search_files`). The agentic loop is bounded at 50 iterations; the same `turn_cancel` Tauri command cancels both CLI-based and HTTP-based turns via the `OpenRouterRegistry` of oneshot senders.
@@ -239,7 +253,11 @@ The `bash` tool is gated on `bypassPermissions` mode; in any other mode the LLM 
 
 - **401 Unauthorized in chat**: Your API key is invalid or expired. Clear it in the providers panel (Disconnect) and paste a new one.
 - **Model not available**: Some models require OpenRouter subscription tiers. Check <https://openrouter.ai/models> for availability.
-- **No models in the picker**: Confirm the API key is set (env var or keychain) and the openrouter provider shows as Connected. The curated list is always available; the full catalog only loads after a successful key save.
+- **No models in the picker**: Conferma che la chiave API sia impostata (env var o keychain)
+  e che il provider OpenRouter risulti Connesso. La lista curata è sempre disponibile;
+  il catalogo completo viene caricato solo dopo aver salvato una chiave API valida.
+  Se non vedi i tuoi modelli preferiti, verifica che la chiave API sia valida e che il
+  provider risulti Connesso.
 
 ### Disconnect
 
