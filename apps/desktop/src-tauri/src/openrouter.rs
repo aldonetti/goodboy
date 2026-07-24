@@ -341,6 +341,19 @@ pub fn resolve_api_key() -> Option<String> {
         .filter(|k| !k.is_empty())
 }
 
+pub fn read_rpm_limit(db: &crate::db::Db) -> Option<u32> {
+    let conn = db.0.lock().ok()?;
+    let row: Option<String> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            rusqlite::params!["openrouter.rpm_limit"],
+            |row| row.get(0),
+        )
+        .ok();
+    row.and_then(|s| s.trim().parse::<u32>().ok())
+        .filter(|v| *v > 0)
+}
+
 pub fn build_tool_schemas() -> Vec<serde_json::Value> {
     vec![
         json!({
@@ -831,6 +844,35 @@ mod tests {
         let wait = acquire_slot(&mut history, Instant::now(), 2, Duration::from_secs(60));
         assert!(wait.is_some(), "third request on a full window must wait");
         assert!(wait.unwrap() <= Duration::from_secs(60));
+    }
+
+    #[test]
+    fn read_rpm_limit_returns_parsed_value() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute(
+            "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO settings (key, value, updated_at) VALUES ('openrouter.rpm_limit', '30', 0)",
+            [],
+        )
+        .unwrap();
+        let db = crate::db::Db(std::sync::Mutex::new(conn));
+        assert_eq!(read_rpm_limit(&db), Some(30));
+    }
+
+    #[test]
+    fn read_rpm_limit_none_when_missing_or_zero() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute(
+            "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)",
+            [],
+        )
+        .unwrap();
+        let db = crate::db::Db(std::sync::Mutex::new(conn));
+        assert_eq!(read_rpm_limit(&db), None, "missing row returns None");
     }
 
     #[test]
