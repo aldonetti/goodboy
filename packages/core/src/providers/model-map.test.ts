@@ -55,4 +55,19 @@ describe('resolveModelForProvider', () => {
       'claude-opus-4-8',
     );
   });
+
+  it('passes through any model id for openrouter', () => {
+    expect(
+      resolveModelForProvider({ provider: 'openrouter', modelId: 'google/gemini-2.5-pro' }),
+    ).toBe('google/gemini-2.5-pro');
+    expect(
+      resolveModelForProvider({ provider: 'openrouter', modelId: 'meta-llama/llama-4-maverick' }),
+    ).toBe('meta-llama/llama-4-maverick');
+  });
+
+  it('still resolves known openrouter curated models', () => {
+    expect(
+      resolveModelForProvider({ provider: 'openrouter', modelId: 'anthropic/claude-opus-4-8' }),
+    ).toBe('anthropic/claude-opus-4-8');
+  });
 });

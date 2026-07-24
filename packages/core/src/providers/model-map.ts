@@ -12,6 +12,10 @@ export const resolveModelForProvider = ({ provider, modelId }: Params): string =
   if (models.some((m) => m.id === modelId)) {
     return modelId;
   }
+  // OpenRouter accepts any model ID — pass through unknown models as-is
+  if (provider === 'openrouter') {
+    return modelId;
+  }
   const descriptor = getModelDescriptor(modelId);
   if (descriptor === null) {
     return getDefaultTurnModel(provider);

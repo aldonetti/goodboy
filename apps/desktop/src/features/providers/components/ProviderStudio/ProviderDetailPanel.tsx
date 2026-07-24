@@ -419,11 +419,18 @@ function OpenRouterFavoritesPanel() {
   const filtered = useMemo(() => {
     if (!allModels) return [];
     const q = search.toLowerCase();
-    if (!q) return allModels;
-    return allModels.filter(
-      (m) => m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q),
-    );
-  }, [allModels, search]);
+    const matches = q
+      ? allModels.filter((m) => m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q))
+      : allModels;
+    // Sort: favorites first (alphabetical by name), then non-favorites (alphabetical by name)
+    return [...matches].sort((a, b) => {
+      const aFav = favoriteSet.has(a.id);
+      const bFav = favoriteSet.has(b.id);
+      if (aFav && !bFav) return -1;
+      if (!aFav && bFav) return 1;
+      return a.name.localeCompare(b.name);
+    });
+  }, [allModels, search, favoriteSet]);
 
   const toggle = async (id: string) => {
     setSaving(true);

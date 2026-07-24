@@ -49,6 +49,7 @@ export type Props = {
   readonly onSelectVerbosity: (level: VerbosityLevel) => void;
   readonly onResetToDefault: () => void;
   readonly openrouterModels?: ReadonlyArray<OpenRouterModelInfo> | null;
+  readonly openrouterFavoriteModels?: ReadonlyArray<string> | null;
 };
 
 export const ModelPicker = ({
@@ -69,6 +70,7 @@ export const ModelPicker = ({
   onSelectVerbosity,
   onResetToDefault,
   openrouterModels,
+  openrouterFavoriteModels,
 }: Props) => {
   const [open, setOpen] = useState(false);
   const [orSearch, setOrSearch] = useState('');
@@ -269,6 +271,7 @@ export const ModelPicker = ({
               searchQuery={orSearch}
               searchResults={orSearchResults}
               totalCount={openrouterModels.length}
+              favoriteIds={openrouterFavoriteModels}
               onSelectModel={(id) => {
                 onSelectModel(id);
                 setOrSearch('');
@@ -384,6 +387,7 @@ function OpenRouterModelSection({
   searchQuery,
   searchResults,
   totalCount,
+  favoriteIds,
   onSelectModel,
   onSearchChange,
 }: {
@@ -392,9 +396,12 @@ function OpenRouterModelSection({
   searchQuery: string;
   searchResults: ReadonlyArray<OpenRouterModelInfo> | null;
   totalCount: number;
+  favoriteIds?: ReadonlyArray<string> | null;
   onSelectModel: (id: string) => void;
   onSearchChange: (q: string) => void;
 }) {
+  const favSet = useMemo(() => new Set(favoriteIds ?? []), [favoriteIds]);
+
   return (
     <div className="flex flex-col">
       <div className="flex flex-col gap-0.5 px-2.5 pb-1 pt-1.5">
@@ -407,11 +414,18 @@ function OpenRouterModelSection({
       {!searchQuery && (
         <div className={CHIP_ROW}>
           {[...models]
-            .sort((a, b) => modelWeight(a) - modelWeight(b))
+            .sort((a, b) => {
+              const aFav = favSet.has(a);
+              const bFav = favSet.has(b);
+              if (aFav && !bFav) return -1;
+              if (!aFav && bFav) return 1;
+              return modelWeight(a) - modelWeight(b);
+            })
             .map((id) => {
               const selected = selectedModel === id;
               const t = modelTier(id);
               const chip = parseModelId(id).variantLabel;
+              const isFav = favSet.has(id);
               return (
                 <button
                   key={id}
@@ -421,8 +435,10 @@ function OpenRouterModelSection({
                   className={cn(
                     'rounded-full px-2.5 py-0.5 text-xs transition-colors',
                     selected ? cn('bg-muted font-semibold', TIER_TEXT[t]) : CHIP_INACTIVE,
+                    isFav && 'ring-1 ring-warning/30',
                   )}
                 >
+                  {isFav && <span className="mr-0.5 text-[9px]">★</span>}
                   {chip}
                 </button>
               );
