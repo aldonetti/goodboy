@@ -154,6 +154,7 @@ export type AppActions = {
   cancelProviderLifecycle(providerId: ProviderId): Promise<void>;
   loadOpenRouterModels(): Promise<void>;
   setOpenRouterFavoriteModels(ids: ReadonlyArray<string>): Promise<void>;
+  setOpenRouterRpmLimit(rpm: number): Promise<void>;
   addWorkspace(input: { rootPath: string; name?: string }): Promise<Workspace>;
   addCompositeWorkspace(input: {
     name?: string;
