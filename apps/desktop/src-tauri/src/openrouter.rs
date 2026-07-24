@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::oneshot;
 use serde::{Deserialize, Serialize};
@@ -12,6 +13,29 @@ pub struct OpenRouterRegistry(pub Arc<Mutex<HashMap<String, oneshot::Sender<()>>
 
 #[derive(Clone, Default)]
 pub struct ModelCache(pub Arc<Mutex<Option<Vec<OpenRouterModelEntry>>>>);
+
+#[derive(Clone, Default)]
+pub struct OpenRouterRateLimiter(pub Arc<Mutex<Vec<Instant>>>);
+
+pub(crate) fn acquire_slot(
+    history: &mut Vec<Instant>,
+    now: Instant,
+    rpm: u32,
+    window: Duration,
+) -> Option<Duration> {
+    if rpm == 0 {
+        return None;
+    }
+    let cutoff = now - window;
+    history.retain(|t| *t > cutoff);
+    if (history.len() as u32) < rpm {
+        history.push(now);
+        return None;
+    }
+    let oldest = history[0];
+    let ready = oldest + window;
+    Some(ready.saturating_duration_since(now))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -727,6 +751,50 @@ mod tests {
 
     #[test]
     fn resolve_api_key_prefers_env_var() {
+    }
+
+    #[test]
+    fn acquire_slot_unlimited_when_rpm_zero() {
+        let mut history: Vec<Instant> = Vec::new();
+        let now = Instant::now();
+        let result = acquire_slot(&mut history, now, 0, Duration::from_secs(60));
+        assert!(result.is_none(), "rpm 0 must never throttle");
+        assert!(history.is_empty(), "rpm 0 must not record history");
+    }
+
+    #[test]
+    fn acquire_slot_records_when_under_limit() {
+        let mut history: Vec<Instant> = Vec::new();
+        let now = Instant::now();
+        let result = acquire_slot(&mut history, now, 10, Duration::from_secs(60));
+        assert!(result.is_none(), "first request under limit records and proceeds");
+        assert_eq!(history.len(), 1);
+    }
+
+    #[test]
+    fn acquire_slot_waits_when_window_full() {
+        let window = Duration::from_secs(60);
+        let now = Instant::now();
+        let oldest = now - Duration::from_secs(10);
+        let mut history: Vec<Instant> = vec![oldest];
+        for _ in 1..10 {
+            history.push(oldest + Duration::from_millis(1));
+        }
+        assert_eq!(history.len(), 10, "fixture: window full at rpm 10");
+        let result = acquire_slot(&mut history, now, 10, window);
+        let wait = result.expect("must wait when window is full");
+        assert_eq!(wait, Duration::from_secs(50), "wait = window - (now - oldest)");
+        assert_eq!(history.len(), 10, "must not record while waiting");
+    }
+
+    #[test]
+    fn acquire_slot_evicts_expired_then_records() {
+        let window = Duration::from_secs(60);
+        let now = Instant::now();
+        let mut history: Vec<Instant> = vec![now - Duration::from_secs(70)];
+        let result = acquire_slot(&mut history, now, 1, window);
+        assert!(result.is_none(), "expired entry frees a slot");
+        assert_eq!(history.len(), 1, "expired entry replaced by the new one");
     }
 
     #[test]
