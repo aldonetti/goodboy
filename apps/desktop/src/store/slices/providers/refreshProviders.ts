@@ -9,9 +9,9 @@ import {
   type ProviderAuthResults,
   type ProviderStatuses,
 } from '../../../features/providers/providers';
-import type { SetFn } from './types';
+import type { GetFn, SetFn } from './types';
 
-export const refreshProviders = (set: SetFn) => {
+export const refreshProviders = (set: SetFn, get: GetFn) => {
   return async () => {
     const [providerStatus, cursorStatus, codexStatus, geminiStatus, openrouterStatus] =
       await Promise.all([
@@ -51,5 +51,10 @@ export const refreshProviders = (set: SetFn) => {
       authResults,
       providers: buildProviderList(statuses, authResults),
     });
+
+    // After refreshing provider status, also load OpenRouter models if connected
+    if (openrouterAuth?.state === 'connected') {
+      void get().loadOpenRouterModels();
+    }
   };
 };

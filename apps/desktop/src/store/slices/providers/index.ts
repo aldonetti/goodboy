@@ -14,7 +14,7 @@ export { INITIAL_LIFECYCLE_MAP } from './types';
 export const createProvidersSlice = (set: SetFn, get: GetFn) => {
   return {
     refreshProviderStatus: refreshProviderStatus(set),
-    refreshProviders: refreshProviders(set),
+    refreshProviders: refreshProviders(set, get),
     loadOpenRouterModels: loadOpenRouterModels(set),
     setOpenRouterFavoriteModels: setOpenRouterFavoriteModels(set, get),
     installProvider: installProvider(set, get),

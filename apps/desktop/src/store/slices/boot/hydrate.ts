@@ -119,6 +119,11 @@ export const hydrate = (set: SetFn, get: GetFn) => {
         };
         set({ authResults, providers: buildProviderList(statuses, authResults) });
 
+        // Load OpenRouter model list on boot if already connected
+        if (openrouterAuth?.state === 'connected') {
+          void get().loadOpenRouterModels();
+        }
+
         set({ bootPhase: 'loading-workspaces' });
         await get()
           .loadCredentials()

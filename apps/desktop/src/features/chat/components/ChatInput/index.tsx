@@ -461,6 +461,7 @@ export const ChatInput = ({ session, providerDisconnected = false }: Props) => {
                 onSelectEffort={routing.setEffort}
                 onSelectVerbosity={routing.setVerbosity}
                 onResetToDefault={routing.onResetTurnOverride}
+                openrouterModels={openrouterModels}
               />
             </div>
           </div>
