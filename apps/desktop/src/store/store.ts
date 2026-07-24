@@ -569,6 +569,7 @@ export const initialState: AppState = {
   authResults: null,
   openrouterModels: null,
   openrouterFavoriteModels: null,
+  openrouterRpmLimit: 0,
   openrouterPricing: {},
   providers: buildProviderList({
     anthropic: null,

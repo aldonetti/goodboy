@@ -21,6 +21,7 @@ import {
   SETTING_LAST_SESSION_ID,
   SETTING_LAST_WORKSPACE_ID,
   SETTING_OPENROUTER_FAVORITES,
+  SETTING_OPENROUTER_RPM_LIMIT,
   SETTING_REOPEN_LAST,
 } from '../../../features/settings/settings';
 import { formatError } from '../../../shared/lib/errors';
@@ -42,14 +43,21 @@ export const hydrate = (set: SetFn, get: GetFn) => {
         await hydrateOnboardingFromDb();
 
         set({ bootPhase: 'loading-settings' });
-        const [editorBinary, lastWorkspaceRaw, lastSessionRaw, reopenLastRaw, orFavoritesRaw] =
-          await Promise.all([
-            getSetting(tauriDatabase, SETTING_EDITOR_BINARY),
-            getSetting(tauriDatabase, SETTING_LAST_WORKSPACE_ID),
-            getSetting(tauriDatabase, SETTING_LAST_SESSION_ID),
-            getSetting(tauriDatabase, SETTING_REOPEN_LAST),
-            getSetting(tauriDatabase, SETTING_OPENROUTER_FAVORITES),
-          ]);
+        const [
+          editorBinary,
+          lastWorkspaceRaw,
+          lastSessionRaw,
+          reopenLastRaw,
+          orFavoritesRaw,
+          orRpmRaw,
+        ] = await Promise.all([
+          getSetting(tauriDatabase, SETTING_EDITOR_BINARY),
+          getSetting(tauriDatabase, SETTING_LAST_WORKSPACE_ID),
+          getSetting(tauriDatabase, SETTING_LAST_SESSION_ID),
+          getSetting(tauriDatabase, SETTING_REOPEN_LAST),
+          getSetting(tauriDatabase, SETTING_OPENROUTER_FAVORITES),
+          getSetting(tauriDatabase, SETTING_OPENROUTER_RPM_LIMIT),
+        ]);
         set((state) => {
           const next = { ...state.settings };
           if (editorBinary !== null) {
@@ -74,6 +82,13 @@ export const hydrate = (set: SetFn, get: GetFn) => {
             }
           } catch {
             // ignore malformed JSON
+          }
+        }
+
+        if (orRpmRaw !== null) {
+          const parsed = Number.parseInt(orRpmRaw, 10);
+          if (!Number.isNaN(parsed) && parsed >= 0) {
+            set({ openrouterRpmLimit: parsed });
           }
         }
 
