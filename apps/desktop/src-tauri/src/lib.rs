@@ -84,6 +84,7 @@ pub fn run() {
     .manage(gitlab_token_cache)
     .manage(openrouter::OpenRouterRegistry::default())
     .manage(openrouter::ModelCache::default())
+    .manage(openrouter::OpenRouterRateLimiter::default())
     .setup(|app| {
       #[cfg(desktop)]
       app

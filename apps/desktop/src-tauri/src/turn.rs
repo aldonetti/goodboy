@@ -325,6 +325,8 @@ pub async fn turn_spawn(
     state: State<'_, TurnRegistry>,
     or_registry: State<'_, crate::openrouter::OpenRouterRegistry>,
     mc: State<'_, crate::openrouter::ModelCache>,
+    db: State<'_, crate::db::Db>,
+    rate_limiter: State<'_, crate::openrouter::OpenRouterRateLimiter>,
     args: SpawnArgs,
 ) -> Result<String, TurnError> {
     if args.provider.as_deref() == Some("openrouter") {
@@ -332,10 +334,16 @@ pub async fn turn_spawn(
         let app_clone = app.clone();
         let registry_arc = Arc::clone(&or_registry.0);
         let mc_arc = Arc::clone(&mc.0);
+        let rl_arc = Arc::clone(&rate_limiter.0);
+        let rpm_limit = crate::openrouter::read_rpm_limit(&db);
         let app_for_err = app.clone();
         let run_id_for_err = run_id.clone();
         tauri::async_runtime::spawn(async move {
-            if let Err(e) = crate::openrouter::run_turn(app_clone, args, registry_arc, mc_arc).await {
+            if let Err(e) = crate::openrouter::run_turn(
+                app_clone, args, registry_arc, mc_arc, rl_arc, rpm_limit,
+            )
+            .await
+            {
                 let _ = app_for_err.emit(
                     EVENT_NAME,
                     TurnEventEnvelope {

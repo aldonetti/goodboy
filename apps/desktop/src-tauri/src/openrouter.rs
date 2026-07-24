@@ -198,6 +198,8 @@ pub async fn run_turn(
     args: SpawnArgs,
     registry: Arc<Mutex<HashMap<String, oneshot::Sender<()>>>>,
     _mc: Arc<Mutex<Option<Vec<OpenRouterModelEntry>>>>,
+    rate_limiter: Arc<Mutex<Vec<Instant>>>,
+    rpm_limit: Option<u32>,
 ) -> Result<(), String> {
     let api_key = resolve_api_key().ok_or("No OpenRouter API key. Set OPENROUTER_API_KEY or add key in providers panel.")?;
     let run_id = args.run_id.clone();
@@ -228,6 +230,10 @@ pub async fn run_turn(
             break Err("openrouter agent hit maximum tool-call rounds (50)".to_string());
         }
         iteration += 1;
+
+        if let Some(rpm) = rpm_limit {
+            OpenRouterRateLimiter(Arc::clone(&rate_limiter)).acquire(rpm).await;
+        }
 
         let response = match call_openrouter(&client, &api_key, &model, &messages, &tools).await {
             Ok(r) => r,
