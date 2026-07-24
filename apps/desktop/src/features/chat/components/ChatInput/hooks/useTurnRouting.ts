@@ -30,6 +30,7 @@ export const useTurnRouting = ({ session, isRunning }: Params) => {
   const connectedProviders = useAppStore(
     useShallow((s) => s.providers.filter((p) => p.connection === 'connected')),
   );
+  const openrouterFavoriteModels = useAppStore((s) => s.openrouterFavoriteModels);
 
   const [selectedProvider, setSelectedProviderState] = useState<ProviderId | null>(() => {
     const initialAgentId = useAppStore.getState().selectedAgentId[session.id] ?? null;
@@ -111,8 +112,14 @@ export const useTurnRouting = ({ session, isRunning }: Params) => {
   const modelCandidates = useMemo<ReadonlyArray<string>>(() => {
     const ids = new Set(providerModels.map((m) => m.id));
     if (effectiveModel) ids.add(effectiveModel);
+    // Merge OpenRouter favorited models into the candidate chips
+    if (effectiveProvider === 'openrouter' && openrouterFavoriteModels) {
+      for (const id of openrouterFavoriteModels) {
+        ids.add(id);
+      }
+    }
     return Array.from(ids);
-  }, [providerModels, effectiveModel]);
+  }, [providerModels, effectiveModel, effectiveProvider, openrouterFavoriteModels]);
 
   const setEffort = useCallback(
     (level: EffortLevel) => {
