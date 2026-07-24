@@ -5,6 +5,7 @@ import { loginProvider } from './loginProvider';
 import { logoutProvider } from './logoutProvider';
 import { refreshProviderStatus } from './refreshProviderStatus';
 import { refreshProviders } from './refreshProviders';
+import { setOpenRouterFavoriteModels } from './setOpenRouterFavoriteModels';
 import type { GetFn, SetFn } from './types';
 
 export type { ProviderLifecycleMap, ProviderLifecyclePhase, ProviderLifecycleState } from './types';
@@ -15,6 +16,7 @@ export const createProvidersSlice = (set: SetFn, get: GetFn) => {
     refreshProviderStatus: refreshProviderStatus(set),
     refreshProviders: refreshProviders(set),
     loadOpenRouterModels: loadOpenRouterModels(set),
+    setOpenRouterFavoriteModels: setOpenRouterFavoriteModels(set, get),
     installProvider: installProvider(set, get),
     loginProvider: loginProvider(set, get),
     logoutProvider: logoutProvider(set, get),

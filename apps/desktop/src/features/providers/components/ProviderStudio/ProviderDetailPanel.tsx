@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { cn, Divider, ScrollFade, SectionHeader } from '@goodboy/ui';
 import {
@@ -6,7 +6,9 @@ import {
   Download,
   LogIn,
   RotateCw,
+  Search,
   Sparkles,
+  Star,
   TriangleAlert,
   type LucideIcon,
 } from 'lucide-react';
@@ -147,6 +149,13 @@ function Detail({
               />
             )}
           </section>
+
+          {id === 'openrouter' && info.connection === 'connected' && (
+            <section className="flex flex-col gap-2">
+              <SectionHeader label="Favorite Models" />
+              <OpenRouterFavoritesPanel />
+            </section>
+          )}
 
           {info.connection !== 'missing' && (
             <>
@@ -394,6 +403,120 @@ function OpenRouterKeyInput({
         </button>
       ) : null}
       {error && <p className="text-sm text-destructive">{error}</p>}
+    </div>
+  );
+}
+
+function OpenRouterFavoritesPanel() {
+  const allModels = useAppStore((s) => s.openrouterModels);
+  const favorites = useAppStore((s) => s.openrouterFavoriteModels);
+  const setFavorites = useAppStore((s) => s.setOpenRouterFavoriteModels);
+  const [search, setSearch] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const favoriteSet = useMemo(() => new Set(favorites ?? []), [favorites]);
+
+  const filtered = useMemo(() => {
+    if (!allModels) return [];
+    const q = search.toLowerCase();
+    if (!q) return allModels;
+    return allModels.filter(
+      (m) => m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q),
+    );
+  }, [allModels, search]);
+
+  const toggle = async (id: string) => {
+    setSaving(true);
+    const next = new Set(favoriteSet);
+    if (next.has(id)) {
+      next.delete(id);
+    } else {
+      next.add(id);
+    }
+    await setFavorites([...next]);
+    setSaving(false);
+  };
+
+  if (!allModels) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Connect your API key first to browse available models.
+      </p>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-xs text-muted-foreground">
+        Star models to pin them in the chat model picker.{' '}
+        {favoriteSet.size > 0 ? (
+          <span className="font-medium text-foreground">{favoriteSet.size} selected.</span>
+        ) : (
+          'The default curated list is used when none are starred.'
+        )}
+      </p>
+
+      <div className="flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1.5">
+        <Search size={13} className="shrink-0 text-muted-foreground/50" aria-hidden />
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder={`Search ${allModels.length} models…`}
+          className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground/40"
+        />
+        {search && (
+          <button
+            type="button"
+            onClick={() => setSearch('')}
+            className="text-xs text-muted-foreground/50 hover:text-foreground"
+          >
+            ✕
+          </button>
+        )}
+      </div>
+
+      <div className="max-h-72 overflow-y-auto rounded-md border border-border-soft">
+        {filtered.length === 0 ? (
+          <p className="px-4 py-3 text-sm text-muted-foreground/60">No models found</p>
+        ) : (
+          filtered.map((m) => {
+            const starred = favoriteSet.has(m.id);
+            return (
+              <button
+                key={m.id}
+                type="button"
+                disabled={saving}
+                onClick={() => void toggle(m.id)}
+                className={cn(
+                  'flex w-full items-center gap-3 border-b border-border-soft/50 px-3 py-2 text-left transition-colors last:border-0 hover:bg-muted/40 disabled:opacity-60',
+                  starred && 'bg-muted/20',
+                )}
+              >
+                <Star
+                  size={13}
+                  className={cn(
+                    'shrink-0 transition-colors',
+                    starred
+                      ? 'fill-warning text-warning'
+                      : 'text-muted-foreground/30 hover:text-muted-foreground',
+                  )}
+                  aria-hidden
+                />
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-sm text-foreground">{m.name}</span>
+                  <span className="truncate text-[11px] text-muted-foreground/60">{m.id}</span>
+                </div>
+                <span className="shrink-0 text-[10px] font-mono text-muted-foreground/40">
+                  {m.contextLength >= 1_000_000
+                    ? `${(m.contextLength / 1_000_000).toFixed(0)}M`
+                    : `${Math.round(m.contextLength / 1000)}k`}
+                </span>
+              </button>
+            );
+          })
+        )}
+      </div>
     </div>
   );
 }

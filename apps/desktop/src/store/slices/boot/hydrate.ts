@@ -20,6 +20,7 @@ import {
   SETTING_EDITOR_BINARY,
   SETTING_LAST_SESSION_ID,
   SETTING_LAST_WORKSPACE_ID,
+  SETTING_OPENROUTER_FAVORITES,
   SETTING_REOPEN_LAST,
 } from '../../../features/settings/settings';
 import { formatError } from '../../../shared/lib/errors';
@@ -41,12 +42,14 @@ export const hydrate = (set: SetFn, get: GetFn) => {
         await hydrateOnboardingFromDb();
 
         set({ bootPhase: 'loading-settings' });
-        const [editorBinary, lastWorkspaceRaw, lastSessionRaw, reopenLastRaw] = await Promise.all([
-          getSetting(tauriDatabase, SETTING_EDITOR_BINARY),
-          getSetting(tauriDatabase, SETTING_LAST_WORKSPACE_ID),
-          getSetting(tauriDatabase, SETTING_LAST_SESSION_ID),
-          getSetting(tauriDatabase, SETTING_REOPEN_LAST),
-        ]);
+        const [editorBinary, lastWorkspaceRaw, lastSessionRaw, reopenLastRaw, orFavoritesRaw] =
+          await Promise.all([
+            getSetting(tauriDatabase, SETTING_EDITOR_BINARY),
+            getSetting(tauriDatabase, SETTING_LAST_WORKSPACE_ID),
+            getSetting(tauriDatabase, SETTING_LAST_SESSION_ID),
+            getSetting(tauriDatabase, SETTING_REOPEN_LAST),
+            getSetting(tauriDatabase, SETTING_OPENROUTER_FAVORITES),
+          ]);
         set((state) => {
           const next = { ...state.settings };
           if (editorBinary !== null) {
@@ -63,6 +66,16 @@ export const hydrate = (set: SetFn, get: GetFn) => {
           }
           return { settings: next };
         });
+        if (orFavoritesRaw !== null) {
+          try {
+            const parsed = JSON.parse(orFavoritesRaw) as unknown;
+            if (Array.isArray(parsed)) {
+              set({ openrouterFavoriteModels: parsed as string[] });
+            }
+          } catch {
+            // ignore malformed JSON
+          }
+        }
 
         set({ bootPhase: 'detecting-cli' });
         const [providerStatus, cursorStatus, codexStatus, geminiStatus, openrouterStatus] =

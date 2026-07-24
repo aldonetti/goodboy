@@ -171,6 +171,7 @@ export type AppState = UpdaterState & {
   readonly openrouterStatus: ProviderStatus | null;
   readonly authResults: ProviderAuthResults | null;
   readonly openrouterModels: ReadonlyArray<OpenRouterModelInfo> | null;
+  readonly openrouterFavoriteModels: ReadonlyArray<string> | null;
   readonly openrouterPricing: Readonly<
     Record<string, { readonly prompt: number; readonly completion: number }>
   >;

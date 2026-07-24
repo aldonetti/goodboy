@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { RotateCcw } from 'lucide-react';
-import { Divider, cn } from '@goodboy/ui';
+import { RotateCcw, Search } from 'lucide-react';
+import { cn } from '@goodboy/ui';
 import type { ProviderId } from '@goodboy/types';
+import type { OpenRouterModelInfo } from '../../../providers/providers';
 import {
   VERBOSITY_LEVELS,
   VERBOSITY_LABEL,
@@ -23,15 +24,12 @@ import {
   modelWeight,
   modelEffortLevels,
   parseModelId,
+  subfamilyLabel,
+  subfamilyTier,
 } from '../../utils/chat-constants';
-import { MARKER_ACCENT } from '../marker-accents';
-import { FlatVariantRow } from './FlatVariantRow';
-import { PickerSection } from './PickerSection';
-import { SubfamilyVariantRow } from './SubfamilyVariantRow';
 
 const CHIP_ROW = 'flex flex-wrap gap-1 px-2.5 pb-2' as const;
 const CHIP_INACTIVE = 'text-muted-foreground hover:bg-muted hover:text-foreground' as const;
-const warningAccent = MARKER_ACCENT.warning;
 
 export type Props = {
   readonly providers: ReadonlyArray<ProviderId>;
@@ -50,6 +48,7 @@ export type Props = {
   readonly onSelectEffort: (level: EffortLevel) => void;
   readonly onSelectVerbosity: (level: VerbosityLevel) => void;
   readonly onResetToDefault: () => void;
+  readonly openrouterModels?: ReadonlyArray<OpenRouterModelInfo> | null;
 };
 
 export const ModelPicker = ({
@@ -69,8 +68,10 @@ export const ModelPicker = ({
   onSelectEffort,
   onSelectVerbosity,
   onResetToDefault,
+  openrouterModels,
 }: Props) => {
   const [open, setOpen] = useState(false);
+  const [orSearch, setOrSearch] = useState('');
   const ref = useRef<HTMLDivElement>(null);
   const isOverride = provider !== defaultProvider || model !== defaultModel;
 
@@ -128,6 +129,14 @@ export const ModelPicker = ({
     return byFamily;
   }, [models]);
 
+  const orSearchResults = useMemo(() => {
+    if (provider !== 'openrouter' || !openrouterModels || !orSearch.trim()) return null;
+    const q = orSearch.toLowerCase();
+    return openrouterModels.filter(
+      (m) => m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q),
+    );
+  }, [provider, openrouterModels, orSearch]);
+
   return (
     <div className="relative flex items-center gap-1" ref={ref}>
       {isOverride && !disabled ? (
@@ -162,7 +171,7 @@ export const ModelPicker = ({
           disabled
             ? 'cursor-not-allowed bg-subtle opacity-60'
             : isOverride
-              ? cn(warningAccent.bg, warningAccent.hoverBg, 'ring-1 ring-warning/30')
+              ? 'bg-warning/15 ring-1 ring-warning/30 hover:bg-warning/25'
               : 'bg-subtle hover:bg-muted',
         )}
       >
@@ -199,10 +208,8 @@ export const ModelPicker = ({
         >
           <div
             className={cn(
-              'mx-2 mb-1 flex items-start gap-1.5 rounded px-2 py-1 text-2xs leading-relaxed',
-              isOverride
-                ? cn(warningAccent.bg, warningAccent.text)
-                : 'bg-muted/40 text-muted-foreground',
+              'mx-2 mb-1 flex items-start gap-1.5 rounded px-2 py-1 text-[10px] leading-relaxed',
+              isOverride ? 'bg-warning/10 text-warning' : 'bg-muted/40 text-muted-foreground',
             )}
           >
             <span className="font-semibold uppercase tracking-wide">
@@ -236,74 +243,88 @@ export const ModelPicker = ({
                   if (isConnected) {
                     return CHIP_INACTIVE;
                   }
-                  return 'cursor-not-allowed text-muted-foreground/35 opacity-60 hover:bg-muted/40';
+                  return 'text-muted-foreground/35 hover:bg-muted/50';
                 })();
                 return (
                   <button
                     key={id}
                     type="button"
                     onClick={() => onSelectProvider(id)}
-                    aria-disabled={!isConnected}
-                    title={isConnected ? undefined : 'not connected, click to connect'}
+                    title={isConnected ? undefined : 'not connected'}
                     className={cn('rounded-full px-2.5 py-0.5 transition-colors', chipTone)}
                   >
                     {PROVIDER_LABEL[id]}
-                    {!isConnected && <span className="ml-0.5 text-2xs text-warning">↗</span>}
+                    {!isConnected && <span className="ml-0.5 text-[9px] text-warning">↗</span>}
                   </button>
                 );
               })}
             </div>
           </PickerSection>
-          <Divider />
+          <PickerDivider />
 
-          {[...groupedModels.entries()].map(([fam, subMap]) => {
-            const subKeys = [...subMap.keys()];
-            const onlyFlat = subKeys.length === 1 && subKeys[0] === null;
-            const sectionLabel = FAMILY_SECTION_LABEL[fam] ?? fam;
+          {provider === 'openrouter' && openrouterModels ? (
+            <OpenRouterModelSection
+              models={models}
+              selectedModel={model}
+              searchQuery={orSearch}
+              searchResults={orSearchResults}
+              totalCount={openrouterModels.length}
+              onSelectModel={(id) => {
+                onSelectModel(id);
+                setOrSearch('');
+              }}
+              onSearchChange={setOrSearch}
+            />
+          ) : (
+            [...groupedModels.entries()].map(([fam, subMap]) => {
+              const subKeys = [...subMap.keys()];
+              const onlyFlat = subKeys.length === 1 && subKeys[0] === null;
+              const sectionLabel = FAMILY_SECTION_LABEL[fam] ?? fam;
 
-            if (onlyFlat) {
-              const ids = subMap.get(null) ?? [];
+              if (onlyFlat) {
+                const ids = subMap.get(null) ?? [];
+                return (
+                  <PickerSection key={fam} label={sectionLabel}>
+                    <FlatVariantRow
+                      family={fam}
+                      ids={ids}
+                      selectedModel={model}
+                      onSelect={onSelectModel}
+                    />
+                  </PickerSection>
+                );
+              }
+
               return (
                 <PickerSection key={fam} label={sectionLabel}>
-                  <FlatVariantRow
-                    family={fam}
-                    ids={ids}
-                    selectedModel={model}
-                    onSelect={onSelectModel}
-                  />
-                </PickerSection>
-              );
-            }
-
-            return (
-              <PickerSection key={fam} label={sectionLabel}>
-                {[...subMap.entries()].map(([sub, ids]) => {
-                  if (sub === null) {
+                  {[...subMap.entries()].map(([sub, ids]) => {
+                    if (sub === null) {
+                      return (
+                        <FlatVariantRow
+                          key="_flat"
+                          family={fam}
+                          ids={ids}
+                          selectedModel={model}
+                          onSelect={onSelectModel}
+                        />
+                      );
+                    }
                     return (
-                      <FlatVariantRow
-                        key="_flat"
+                      <SubfamilyVariantRow
+                        key={sub}
                         family={fam}
+                        subfamily={sub}
                         ids={ids}
                         selectedModel={model}
                         onSelect={onSelectModel}
                       />
                     );
-                  }
-                  return (
-                    <SubfamilyVariantRow
-                      key={sub}
-                      family={fam}
-                      subfamily={sub}
-                      ids={ids}
-                      selectedModel={model}
-                      onSelect={onSelectModel}
-                    />
-                  );
-                })}
-              </PickerSection>
-            );
-          })}
-          <Divider />
+                  })}
+                </PickerSection>
+              );
+            })
+          )}
+          <PickerDivider />
 
           <PickerSection label="Effort" hint="How hard the model thinks before answering">
             {showEffort && effortLevels ? (
@@ -330,7 +351,7 @@ export const ModelPicker = ({
               </p>
             )}
           </PickerSection>
-          <Divider />
+          <PickerDivider />
 
           <PickerSection label="Verbosity" hint="How detailed the replies should be">
             <div className={CHIP_ROW}>
@@ -356,3 +377,216 @@ export const ModelPicker = ({
     </div>
   );
 };
+
+function OpenRouterModelSection({
+  models,
+  selectedModel,
+  searchQuery,
+  searchResults,
+  totalCount,
+  onSelectModel,
+  onSearchChange,
+}: {
+  models: ReadonlyArray<string>;
+  selectedModel: string;
+  searchQuery: string;
+  searchResults: ReadonlyArray<OpenRouterModelInfo> | null;
+  totalCount: number;
+  onSelectModel: (id: string) => void;
+  onSearchChange: (q: string) => void;
+}) {
+  return (
+    <div className="flex flex-col">
+      <div className="flex flex-col gap-0.5 px-2.5 pb-1 pt-1.5">
+        <span className="text-2xs font-semibold uppercase tracking-wide text-muted-foreground/80">
+          Model
+        </span>
+      </div>
+
+      {/* Curated / favorites chips when no search active */}
+      {!searchQuery && (
+        <div className={CHIP_ROW}>
+          {[...models]
+            .sort((a, b) => modelWeight(a) - modelWeight(b))
+            .map((id) => {
+              const selected = selectedModel === id;
+              const t = modelTier(id);
+              const chip = parseModelId(id).variantLabel;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => onSelectModel(id)}
+                  title={id}
+                  className={cn(
+                    'rounded-full px-2.5 py-0.5 text-xs transition-colors',
+                    selected ? cn('bg-muted font-semibold', TIER_TEXT[t]) : CHIP_INACTIVE,
+                  )}
+                >
+                  {chip}
+                </button>
+              );
+            })}
+        </div>
+      )}
+
+      {/* Search input */}
+      <div className="mx-2.5 mb-2 flex items-center gap-1.5 rounded border border-border bg-background px-2 py-1">
+        <Search size={11} className="shrink-0 text-muted-foreground/50" aria-hidden />
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={(e) => onSearchChange(e.target.value)}
+          placeholder={`Search ${totalCount} models…`}
+          className="min-w-0 flex-1 bg-transparent text-[11px] text-foreground outline-none placeholder:text-muted-foreground/40"
+        />
+        {searchQuery && (
+          <button
+            type="button"
+            onClick={() => onSearchChange('')}
+            className="text-[9px] text-muted-foreground/50 hover:text-foreground"
+          >
+            ✕
+          </button>
+        )}
+      </div>
+
+      {/* Search results */}
+      {searchResults !== null && (
+        <div className="mx-2 mb-1 max-h-40 overflow-y-auto rounded border border-border-soft">
+          {searchResults.length === 0 ? (
+            <p className="px-3 py-2 text-[11px] text-muted-foreground/60">No models found</p>
+          ) : (
+            searchResults.slice(0, 50).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => onSelectModel(m.id)}
+                title={m.id}
+                className={cn(
+                  'flex w-full items-baseline gap-2 px-3 py-1.5 text-left text-[11px] transition-colors hover:bg-muted/60',
+                  selectedModel === m.id
+                    ? 'bg-muted font-semibold text-foreground'
+                    : 'text-foreground/80',
+                )}
+              >
+                <span className="flex-1 truncate">{m.name}</span>
+                <span className="shrink-0 text-[9px] text-muted-foreground/50 font-mono">
+                  {m.id.split('/')[0]}
+                </span>
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PickerSection({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col">
+      <div className="flex flex-col gap-0.5 px-2.5 pb-1 pt-1.5">
+        <span className="text-2xs font-semibold uppercase tracking-wide text-muted-foreground/80">
+          {label}
+        </span>
+        {hint ? (
+          <span className="text-[10px] leading-tight text-muted-foreground/60">{hint}</span>
+        ) : null}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function PickerDivider() {
+  return <div className="my-1 h-px bg-border-soft" aria-hidden />;
+}
+
+function SubfamilyVariantRow({
+  family,
+  subfamily,
+  ids,
+  selectedModel,
+  onSelect,
+}: {
+  family: ModelFamily;
+  subfamily: string;
+  ids: string[];
+  selectedModel: string;
+  onSelect: (id: string) => void;
+}) {
+  const tier = subfamilyTier(family, subfamily);
+  return (
+    <div className="flex items-center px-2.5 py-1.5 hover:bg-muted/60">
+      <span className={cn('flex-1 text-xs', TIER_TEXT[tier])}>
+        {subfamilyLabel(family, subfamily)}
+      </span>
+      <div className="flex flex-wrap gap-1">
+        {ids.map((id) => {
+          const selected = selectedModel === id;
+          const t = modelTier(id);
+          const chip = parseModelId(id).variantLabel;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => onSelect(id)}
+              title={id}
+              className={cn(
+                'rounded px-1.5 py-0.5 font-mono text-[10px] transition-colors',
+                selected ? cn('bg-muted font-semibold', TIER_TEXT[t]) : CHIP_INACTIVE,
+              )}
+            >
+              {chip}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function FlatVariantRow({
+  family: _family,
+  ids,
+  selectedModel,
+  onSelect,
+}: {
+  family: ModelFamily;
+  ids: string[];
+  selectedModel: string;
+  onSelect: (id: string) => void;
+}) {
+  return (
+    <div className={CHIP_ROW}>
+      {ids.map((id) => {
+        const selected = selectedModel === id;
+        const t = modelTier(id);
+        const chip = parseModelId(id).variantLabel;
+        return (
+          <button
+            key={id}
+            type="button"
+            onClick={() => onSelect(id)}
+            title={id}
+            className={cn(
+              'rounded-full px-2.5 py-0.5 text-xs transition-colors',
+              selected ? cn('bg-muted font-semibold', TIER_TEXT[t]) : CHIP_INACTIVE,
+            )}
+          >
+            {chip}
+          </button>
+        );
+      })}
+    </div>
+  );
+}

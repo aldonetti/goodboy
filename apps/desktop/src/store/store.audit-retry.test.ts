@@ -98,6 +98,7 @@ vi.mock('../features/providers/providers', () => ({
   getCursorStatus: vi.fn(),
   getCodexStatus: vi.fn(),
   getGeminiStatus: vi.fn(),
+  getOpenRouterStatus: vi.fn(),
   getProviderStatus: vi.fn(),
 }));
 
@@ -341,6 +342,7 @@ describe('audit retry queue, drain worker (happy path)', () => {
       getCursorStatus,
       getCodexStatus,
       getGeminiStatus,
+      getOpenRouterStatus,
       checkProviderAuth,
     } = await import('../features/providers/providers');
     (getProviderStatus as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -356,6 +358,10 @@ describe('audit retry queue, drain worker (happy path)', () => {
       identity: 'test',
     });
     (getGeminiStatus as ReturnType<typeof vi.fn>).mockResolvedValue({
+      state: 'connected',
+      identity: 'test',
+    });
+    (getOpenRouterStatus as ReturnType<typeof vi.fn>).mockResolvedValue({
       state: 'connected',
       identity: 'test',
     });

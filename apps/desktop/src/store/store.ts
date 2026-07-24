@@ -148,11 +148,12 @@ export type AppActions = {
   saveSetting(key: string, value: string): Promise<void>;
   refreshProviderStatus(status: ProviderStatus): void;
   refreshProviders(): Promise<void>;
-  loadOpenRouterModels(): Promise<void>;
   installProvider(providerId: ProviderId): Promise<void>;
   loginProvider(providerId: ProviderId): Promise<void>;
   logoutProvider(providerId: ProviderId): Promise<void>;
   cancelProviderLifecycle(providerId: ProviderId): Promise<void>;
+  loadOpenRouterModels(): Promise<void>;
+  setOpenRouterFavoriteModels(ids: ReadonlyArray<string>): Promise<void>;
   addWorkspace(input: { rootPath: string; name?: string }): Promise<Workspace>;
   addCompositeWorkspace(input: {
     name?: string;
@@ -567,6 +568,7 @@ export const initialState: AppState = {
   openrouterStatus: null,
   authResults: null,
   openrouterModels: null,
+  openrouterFavoriteModels: null,
   openrouterPricing: {},
   providers: buildProviderList({
     anthropic: null,
@@ -645,12 +647,6 @@ export const initialState: AppState = {
   sessionLoading: {},
   boardReady: true,
   sessionsSidebarCollapsed: false,
-  activeLens: {},
-  lensHistory: {},
-  workflowExpand: {},
-  focusedWorkflowRunId: {},
-  sessionStudio: {},
-  focusedPlanId: {},
   terminalSessions: {},
   terminalTabs: {},
   activeTerminalTab: {},

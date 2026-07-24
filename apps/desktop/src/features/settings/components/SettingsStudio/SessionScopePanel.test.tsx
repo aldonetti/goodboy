@@ -54,6 +54,7 @@ vi.mock('../../../../features/providers/components/provider-brand', () => ({
     cursor: { icon: () => null },
     codex: { icon: () => null },
     gemini: { icon: () => null },
+    openrouter: { icon: () => null },
   },
   brandColor: () => '#000000',
 }));
