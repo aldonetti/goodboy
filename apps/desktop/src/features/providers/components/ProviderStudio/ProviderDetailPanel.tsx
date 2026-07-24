@@ -18,6 +18,7 @@ import { useAppStore } from '../../../../store';
 import { brandColor, PROVIDER_BRAND } from '../provider-brand';
 import { ProviderCredentialsSection } from './ProviderCredentialsSection';
 import { ProviderBindingsSection } from './ProviderBindingsSection';
+import { OpenRouterRateLimitPanel } from './OpenRouterRateLimitPanel';
 
 type Props = {
   readonly info: ProviderInfo | null;
@@ -154,6 +155,13 @@ function Detail({
             <section className="flex flex-col gap-2">
               <SectionHeader label="Favorite Models" />
               <OpenRouterFavoritesPanel />
+            </section>
+          )}
+
+          {id === 'openrouter' && info.connection === 'connected' && (
+            <section className="flex flex-col gap-2">
+              <SectionHeader label="Rate Limit" />
+              <OpenRouterRateLimitPanel />
             </section>
           )}
 
