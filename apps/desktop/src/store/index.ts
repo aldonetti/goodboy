@@ -1,4 +1,5 @@
-export { useAppStore, type BootPhase, type ProviderSpendEntry } from './store';
+export { useAppStore, type ProviderSpendEntry } from './store';
+export type { BootPhase } from './types';
 
 export {
   agentHasUnread,
@@ -8,21 +9,29 @@ export {
   useFilesTouched,
   useSessionAnsweredQuestions,
   useSessionById,
+  useSessionCost,
   useSessionLoading,
+  useNonResolverStandaloneAgents,
   useSessionOpenQuestions,
   useSessionPlans,
   useSessionSlots,
   useSessionStageInfo,
+  useSessionUnreadLens,
   useSessionViewPrefs,
   useSlotHistory,
   useSessions,
   useSortedGroupedSessions,
+  useStageGroupedSessions,
+  useWorkspaceRollup,
   useSummarizerStatus,
   useSessionHasUnread,
   useWorkspaceHasUnread,
   useHasUnreadElsewhere,
   useWorkspaces,
+  type FilesTouched,
 } from './selectors';
 export { useTranscript } from './transcript';
+export { readPersistedLens, LENS_KINDS } from './slices/session-view';
+export type { SessionStudio, LensKind } from './slices/session-view';
 
 export const EMPTY_ARRAY: readonly never[] = [];

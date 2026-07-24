@@ -1,4 +1,5 @@
 mod attachment;
+mod bridge;
 mod budget;
 mod config_export;
 mod db;
@@ -25,6 +26,7 @@ mod skills;
 mod summarize;
 mod terminal;
 mod turn;
+mod util;
 mod worktree;
 
 pub use secrets::read as read_secret;
@@ -51,6 +53,7 @@ pub fn run() {
     #[cfg(target_os = "macos")]
     suppress_webkit_media_remote();
   let database = db::open().expect("failed to open Goodboy database");
+  let bridge_state = bridge::BridgeState::new().expect("failed to init companion bridge");
   let provider_state = providers::ProviderState(Mutex::new(providers::detect_claude()));
   let cursor_state = providers::CursorState(Mutex::new(providers::detect_cursor()));
   let codex_state = providers::CodexState(Mutex::new(providers::detect_codex()));
@@ -67,6 +70,7 @@ pub fn run() {
     .plugin(tauri_plugin_dialog::init())
     .plugin(tauri_plugin_process::init())
     .manage(database)
+    .manage(bridge_state)
     .manage(provider_state)
     .manage(cursor_state)
     .manage(codex_state)
@@ -107,12 +111,18 @@ pub fn run() {
       db::db_execute,
       db::db_select,
       db::db_wipe,
+      bridge::bridge_start,
+      bridge::bridge_stop,
+      bridge::bridge_status,
+      bridge::bridge_command_result,
+      bridge::bridge_revoke,
       worktree::worktree_create,
       worktree::worktree_remove,
       worktree::worktree_list,
       worktree::worktree_remote_url,
       worktree::worktree_exists,
       worktree::worktree_diff,
+      worktree::worktree_diff_file,
       worktree::worktree_changed_files,
       worktree::worktree_commits,
       worktree::worktree_diff_commit,
@@ -221,6 +231,8 @@ pub fn run() {
       linear::linear_connect,
       linear::linear_disconnect,
       linear::linear_fetch_assigned_issues,
+      linear::linear_fetch_issue,
+      linear::linear_fetch_issue_comments,
       sentry::sentry_connect,
       sentry::sentry_disconnect,
       sentry::sentry_fetch_issues,
@@ -228,9 +240,15 @@ pub fn run() {
       gitlab::gitlab_connect,
       gitlab::gitlab_disconnect,
       gitlab::gitlab_fetch_assigned_issues,
+      gitlab::gitlab_fetch_assigned_mrs,
+      gitlab::gitlab_fetch_project_mrs,
       gitlab::gitlab_mr_for_branch,
       gitlab::gitlab_create_mr,
       gitlab::gitlab_merge_mr,
+      gitlab::gitlab_mr_diff,
+      gitlab::gitlab_mr_diff_refs,
+      gitlab::gitlab_create_mr_discussion,
+      gitlab::gitlab_create_mr_note,
     ])
     .run(tauri::generate_context!())
     .expect("error while running tauri application");

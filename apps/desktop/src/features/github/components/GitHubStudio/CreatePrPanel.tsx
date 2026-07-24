@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { SessionId } from '@goodboy/types';
-import { Button, Input, SectionHeader, Textarea } from '@goodboy/ui';
-import { ArrowRight, GitBranch, Loader2, Sparkles } from 'lucide-react';
+import { Button, cn, Input, ScrollFade, SectionHeader, Textarea } from '@goodboy/ui';
+import { ArrowRight, GitBranch, Sparkles } from 'lucide-react';
 import { ghBaseBranches } from '../../github';
-import { AGENT_KIND_DEFAULTS } from '../../../session/agent-kind';
-import { ScrollFade } from '../../../../shared/components/ScrollFade';
+import { appendOperatorNotes } from '../../../session/utils/appendOperatorNotes';
+import { AgentSpawnConfig } from '../../../session/components/AgentSpawnConfig';
+import type { AgentSpawnConfigValue } from '../../../session/components/AgentSpawnConfig/AgentSpawnConfigValue';
+import { taskModelAgentSpawnConfig } from '../../../session/components/AgentSpawnConfig/taskModelAgentSpawnConfig';
 import { useAppStore } from '../../../../store';
 
 type Props = {
@@ -34,7 +36,19 @@ export const CreatePrPanel = ({
     const ws = sess ? s.workspaces.find((w) => w.id === sess.workspaceId) : undefined;
     return ws?.rootPath ?? null;
   });
-  const workspaceId = useAppStore((s) => s.sessions.find((x) => x.id === sessionId)?.workspaceId);
+  const session = useAppStore((s) => s.sessions.find((x) => x.id === sessionId) ?? null);
+  const workspaceId = session?.workspaceId;
+  const workspaceOverrides = useAppStore((s) =>
+    workspaceId == null ? null : (s.workspaceOverrides?.[workspaceId] ?? null),
+  );
+  const resolvedAgentConfig = useMemo(
+    () =>
+      taskModelAgentSpawnConfig({
+        preferences: workspaceOverrides?.taskModels,
+        defaultProviderId: session?.providerPreference?.defaultProvider ?? 'anthropic',
+      }),
+    [workspaceOverrides?.taskModels, session?.providerPreference?.defaultProvider],
+  );
 
   const [title, setTitle] = useState(defaultTitle);
   const [body, setBody] = useState('');
@@ -43,6 +57,15 @@ export const CreatePrPanel = ({
   const [draft, setDraft] = useState(true);
   const [busy, setBusy] = useState<'create' | 'ai' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [agentConfig, setAgentConfig] = useState<AgentSpawnConfigValue>(resolvedAgentConfig);
+  const [agentConfigUserTouched, setAgentConfigUserTouched] = useState(false);
+
+  useEffect(() => {
+    if (agentConfigUserTouched) {
+      return;
+    }
+    setAgentConfig(resolvedAgentConfig);
+  }, [agentConfigUserTouched, resolvedAgentConfig]);
 
   useEffect(() => {
     if (!workspaceRoot) {
@@ -101,12 +124,13 @@ export const CreatePrPanel = ({
       ].join('\n');
       const agentId = await spawnAgent(sessionId, {
         name: 'open pull request',
-        initialPrompt: prompt,
-        model: AGENT_KIND_DEFAULTS.generic.model,
-        effort: AGENT_KIND_DEFAULTS.generic.effort,
+        initialPrompt: appendOperatorNotes({ prompt, hint: agentConfig.hint }),
+        model: agentConfig.model,
+        ...(agentConfig.provider !== '' && { provider: agentConfig.provider }),
+        effort: agentConfig.effort,
       });
-      await selectAgent(sessionId, agentId);
       await setCurrentSession(sessionId);
+      await selectAgent(sessionId, agentId);
       onStudioClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -116,7 +140,7 @@ export const CreatePrPanel = ({
 
   return (
     <div className="min-h-0 flex-1">
-      <ScrollFade className="mx-auto h-full max-w-3xl px-10 py-8">
+      <ScrollFade className="mx-auto h-full max-w-3xl" viewportClassName="px-10 py-8" fadeSize={24}>
         <section className="flex flex-col gap-4">
           <div className="flex items-center gap-2">
             <SectionHeader label="open a pull request" />
@@ -172,6 +196,14 @@ export const CreatePrPanel = ({
                 ))}
               </datalist>
             </div>
+            <AgentSpawnConfig
+              value={agentConfig}
+              onChange={(value) => {
+                setAgentConfigUserTouched(true);
+                setAgentConfig(value);
+              }}
+              disabled={busy !== null}
+            />
             <div className="flex items-center gap-3 pt-1">
               <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
                 <input
@@ -194,21 +226,16 @@ export const CreatePrPanel = ({
                 onClick={() => void onCreateWithAi()}
                 disabled={busy !== null}
                 title="hand it to an agent: it drafts the title and description, then opens the PR"
+                className={cn(busy === 'ai' && 'animate-border-pulse')}
               >
-                {busy === 'ai' ? (
-                  <Loader2 size={13} className="mr-1.5 animate-spin" aria-hidden />
-                ) : (
-                  <Sparkles size={13} className="mr-1.5" aria-hidden />
-                )}
+                <Sparkles size={13} className="mr-1.5" aria-hidden />
                 Draft with an agent
               </Button>
               <Button
                 onClick={() => void onCreate()}
                 disabled={busy !== null || title.trim().length === 0}
+                className={cn(busy === 'create' && 'animate-border-pulse')}
               >
-                {busy === 'create' ? (
-                  <Loader2 size={13} className="mr-1.5 animate-spin" aria-hidden />
-                ) : null}
                 Create PR
                 <ArrowRight size={13} className="ml-1.5" aria-hidden />
               </Button>

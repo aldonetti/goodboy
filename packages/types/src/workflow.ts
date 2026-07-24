@@ -94,21 +94,13 @@ export type Agent = Readonly<{
   lastFinishedAt?: IsoDateTime;
   lastViewedAt?: IsoDateTime;
   deletedAt?: IsoDateTime;
-  verbosity?: 'brief' | 'normal' | 'verbose';
+  verbosity?: VerbosityLevel;
   effort?: ModelEffort;
   modelOverride?: string;
   providerOverride?: string;
   kind?: string;
   sourceThreadId?: string;
   sourceCommentUrl?: string;
-}>;
-
-export type StepTransition = Readonly<{
-  workflowRunId?: WorkflowRunId;
-  fromOrdinal: number;
-  toOrdinal: number;
-  carryForwardContext: string;
-  at: IsoDateTime;
 }>;
 
 export type ParallelGroup = {

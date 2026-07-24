@@ -14,7 +14,7 @@ const item = {
   fromStep: { ordinal: 0, name: 'discover' },
   toStep: { ordinal: 1, name: 'plan' },
   carryForwardContext: 'carry me forward',
-} as Extract<TranscriptItem, { kind: 'step_transition' }>;
+} satisfies Extract<TranscriptItem, { kind: 'step_transition' }>;
 
 describe('PhaseTransitionCard', () => {
   it('renders the step transition header with both step names', () => {
@@ -23,9 +23,55 @@ describe('PhaseTransitionCard', () => {
     expect(screen.getByText(/plan/i)).toBeDefined();
   });
 
-  it('reveals the carry-forward context when expanded', () => {
+  it('keeps the carry-forward context collapsed by default', () => {
+    render(<PhaseTransitionCard item={item} />);
+    expect(screen.queryByText('carry me forward')).toBeNull();
+  });
+
+  it('renders plain legacy context when expanded', () => {
     render(<PhaseTransitionCard item={item} />);
     fireEvent.click(screen.getByRole('button'));
     expect(screen.getByText('carry me forward')).toBeDefined();
+  });
+
+  it('strips the redundant workflow heading and renders structured sections', () => {
+    const structuredItem = {
+      ...item,
+      carryForwardContext: [
+        '## workflow handoff',
+        '### step 1 output: discover',
+        'Ready to build.',
+        '### earlier steps',
+        '- step 0 (scope): Requirements settled.',
+      ].join('\n'),
+    } satisfies Extract<TranscriptItem, { kind: 'step_transition' }>;
+    render(<PhaseTransitionCard item={structuredItem} />);
+    fireEvent.click(screen.getByRole('button'));
+
+    expect(screen.queryByRole('heading', { name: 'workflow handoff' })).toBeNull();
+    expect(screen.getByRole('heading', { name: 'step 1 output: discover' })).toBeDefined();
+    expect(screen.getByRole('heading', { name: 'earlier steps' })).toBeDefined();
+    expect(screen.getByText('step 0 (scope): Requirements settled.')).toBeDefined();
+  });
+
+  it('renders the degraded handoff badge only when degraded', () => {
+    const { rerender } = render(<PhaseTransitionCard item={item} />);
+    expect(screen.queryByText('degraded handoff')).toBeNull();
+
+    const degradedItem = {
+      ...item,
+      degraded: true,
+    } satisfies Extract<TranscriptItem, { kind: 'step_transition' }>;
+    rerender(<PhaseTransitionCard item={degradedItem} />);
+    expect(screen.getByText('degraded handoff')).toBeDefined();
+  });
+
+  it('renders the step duration when present', () => {
+    const timedItem = {
+      ...item,
+      durationMs: 252_000,
+    } satisfies Extract<TranscriptItem, { kind: 'step_transition' }>;
+    render(<PhaseTransitionCard item={timedItem} />);
+    expect(screen.getByText('4m 12s')).toBeDefined();
   });
 });

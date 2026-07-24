@@ -76,7 +76,8 @@ vi.mock('@goodboy/db', () => ({
   reconnectWorkspace: vi.fn(async () => undefined),
   touchWorkspaceLastAccessed: vi.fn(async () => undefined),
   findWorkspaceByRootPath: vi.fn(async () => null),
-  setSessionExternalTask: vi.fn(async () => undefined),
+  upsertSessionExternalTask: vi.fn(async () => undefined),
+  deleteSessionExternalTask: vi.fn(async () => undefined),
   listExternalTasksForWorkspace: vi.fn(async () => []),
   listContextSlotsForSession: vi.fn(async () => []),
   insertContextSlotHistory: vi.fn(async () => undefined),
@@ -466,7 +467,6 @@ describe('store contract', () => {
         sessionSlots: {},
         slotHistory: {},
         summarizerStatus: {},
-        sessionNextActions: {},
         budgetRules: [],
         sessionBudgets: {},
         providerSpendBreakdown: [],
@@ -527,6 +527,22 @@ describe('store contract', () => {
       expect(ns[0]?.title).toBe('oops');
       expect(ns[0]?.read).toBe(false);
       expect(insertNotificationSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('emitNotification persists action payload to DB', async () => {
+      const store = await getStore();
+      await store
+        .getState()
+        .emitNotification('error', 'error', 'summarizer failed', 'anthropic: timeout', {
+          sessionId: SESSION_ID,
+          action: { kind: 'retry-summarizer', sessionId: SESSION_ID },
+        });
+      const ns = store.getState().notifications;
+      expect(ns[0]?.action).toEqual({ kind: 'retry-summarizer', sessionId: SESSION_ID });
+      expect(insertNotificationSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ action: { kind: 'retry-summarizer', sessionId: SESSION_ID } }),
+      );
     });
 
     it('markNotificationsRead flips read=true on all entries', async () => {

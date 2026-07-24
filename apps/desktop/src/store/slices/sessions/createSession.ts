@@ -1,5 +1,6 @@
 import type {
   Agent,
+  AttachmentInput,
   IsoDateTime,
   Session,
   SessionId,
@@ -17,7 +18,7 @@ import {
   insertSession,
   insertSessionWorktree,
   listWorkspaces,
-  setSessionExternalTask,
+  upsertSessionExternalTask,
   setSetting as dbSetSetting,
   upsertContextSlot,
 } from '@goodboy/db';
@@ -31,7 +32,12 @@ import {
   inferAgentKindFromName,
   type AgentKind,
 } from '../../../features/session/agent-kind';
-import { SETTING_LAST_SESSION_ID } from '../../../features/settings/settings';
+import {
+  SETTING_LAST_SESSION_ID,
+  DEFAULT_BRANCH_PREFIX,
+} from '../../../features/settings/settings';
+import { markSessionMobileShared } from '../../../features/companion/mobileConfinement';
+import { clampTitle } from './titleLimit';
 import type { GetFn, SetFn } from './types';
 
 const slugifyDir = (raw: string): string =>
@@ -48,11 +54,13 @@ type Input = {
   branchPrefix?: string;
   branchSlug?: string;
   existingBranch?: string;
+  fallbackRef?: string;
   providerPreference?: SessionProviderPreference;
   workflowId?: WorkflowId;
   autoRun?: boolean;
   firstAgentKind?: AgentKind;
   firstAgentModel?: string;
+  kickoffPrompt?: string;
   externalTask?: {
     provider: SessionExternalTaskProvider;
     externalId: string;
@@ -60,6 +68,11 @@ type Input = {
     url: string;
     title: string;
   };
+  attachmentInputs?: ReadonlyArray<AttachmentInput>;
+  // TODO (@ak): origin marker for the pending sandbox-exec confinement. Marked
+  // synchronously before any async kickoff so a turn fired during creation is
+  // already tagged mobile-origin. No longer affects permission mode.
+  mobileShared?: boolean;
 };
 
 export const createSession = (set: SetFn, get: GetFn) => {
@@ -69,23 +82,31 @@ export const createSession = (set: SetFn, get: GetFn) => {
     branchPrefix,
     branchSlug,
     existingBranch,
+    fallbackRef,
     providerPreference,
     workflowId,
     autoRun,
     firstAgentKind,
     firstAgentModel: requestedModel,
+    kickoffPrompt,
     externalTask,
+    attachmentInputs,
+    mobileShared = false,
   }: Input): Promise<{ session: Session; worktree: CreatedWorktree }> => {
     const workspace = (await listWorkspaces(tauriDatabase)).find((w) => w.id === workspaceId);
     if (!workspace) {
       throw new Error(`workspace not found: ${workspaceId}`);
     }
 
-    const prefix = branchPrefix?.trim() || 'kay';
+    const prefix = branchPrefix?.trim() || DEFAULT_BRANCH_PREFIX;
     const slugSeed =
       branchSlug?.trim() || (goal.trim().length > 0 ? goal : `session-${Date.now()}`);
     const trimmedExisting = existingBranch?.trim();
+    const trimmedFallbackRef = fallbackRef?.trim();
     const sessionId = crypto.randomUUID() as SessionId;
+    if (mobileShared) {
+      markSessionMobileShared(sessionId);
+    }
     const isComposite = workspace.kind === 'composite';
     const members = isComposite ? (workspace.members ?? []) : [];
     if (isComposite && members.length < 2) {
@@ -105,6 +126,7 @@ export const createSession = (set: SetFn, get: GetFn) => {
           parentDir: compositeDir,
           dirName: member.mountName,
           ...(trimmedExisting ? { existingBranch: trimmedExisting } : {}),
+          ...(trimmedExisting && trimmedFallbackRef ? { fallbackRef: trimmedFallbackRef } : {}),
         });
         memberWorktrees.push({ member, worktree: wt });
       }
@@ -116,6 +138,7 @@ export const createSession = (set: SetFn, get: GetFn) => {
         branchPrefix: prefix,
         slug: slugSeed,
         ...(trimmedExisting ? { existingBranch: trimmedExisting } : {}),
+        ...(trimmedExisting && trimmedFallbackRef ? { fallbackRef: trimmedFallbackRef } : {}),
       });
     }
 
@@ -140,7 +163,7 @@ export const createSession = (set: SetFn, get: GetFn) => {
     const session: Session = {
       id: sessionId,
       workspaceId,
-      goal: goal.trim() || worktree.slug,
+      goal: clampTitle(goal.trim() || worktree.slug),
       state: initialState,
       contextSlots: [],
       providerPreference: providerPreference ?? inheritedPreference,
@@ -176,7 +199,7 @@ export const createSession = (set: SetFn, get: GetFn) => {
         createdAt: now,
       };
       try {
-        await setSessionExternalTask(tauriDatabase, externalTaskRow);
+        await upsertSessionExternalTask({ db: tauriDatabase, task: externalTaskRow });
       } catch {
         externalTaskRow = null;
       }
@@ -203,7 +226,7 @@ export const createSession = (set: SetFn, get: GetFn) => {
       });
     }
 
-    const goalText = session.goal.trim();
+    const goalText = goal.trim() || worktree.slug;
     if (goalText.length > 0) {
       await upsertContextSlot(tauriDatabase, session.id, {
         key: 'goal',
@@ -290,7 +313,7 @@ export const createSession = (set: SetFn, get: GetFn) => {
       currentSessionId: session.id,
       sessionSummary: null,
       sessionExternalTasks: externalTaskRow
-        ? { ...state.sessionExternalTasks, [session.id]: externalTaskRow }
+        ? { ...state.sessionExternalTasks, [session.id]: [externalTaskRow] }
         : state.sessionExternalTasks,
       sessionWorktrees: {
         ...state.sessionWorktrees,
@@ -329,12 +352,19 @@ export const createSession = (set: SetFn, get: GetFn) => {
     }));
     await dbSetSetting(tauriDatabase, SETTING_LAST_SESSION_ID, session.id);
 
+    if (attachmentInputs && attachmentInputs.length > 0) {
+      await get().addGoalAttachments({ type: 'session', id: session.id }, attachmentInputs);
+    }
+
     if (workflowId) {
       void get().reprocessGoalForWorkflow(session.id);
     }
 
+    const trimmedKickoffPrompt = kickoffPrompt?.trim();
     if (firstStepPromptPrefix.length > 0) {
       void get().sendTurn({ sessionId: session.id, content: firstStepPromptPrefix });
+    } else if (firstAgent != null && trimmedKickoffPrompt != null && trimmedKickoffPrompt !== '') {
+      void get().sendTurn({ sessionId: session.id, content: trimmedKickoffPrompt });
     } else if (firstAgentKind && firstAgentKind !== 'generic' && goalText.length > 0) {
       void get().sendTurn({ sessionId: session.id, content: goalText });
     }

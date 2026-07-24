@@ -1,13 +1,12 @@
 import {
-  WorkflowPropagator,
   autoModelForRole,
   buildClaudeFlags,
+  buildChainCarryForward,
   autoPopulateContext,
   buildStepPrompt,
-  extractCommentResolved,
-  extractCommentWontfix,
-  extractScoutSplit,
   findReusableAgent,
+  isFallbackStepOutputSummary,
+  resolveModelForProvider,
   runsForWorkflowRun,
   turnReducer,
   type ClaudeFlagSet,
@@ -18,10 +17,9 @@ import {
   listContextSlotsForSession,
   updateProviderRunStatus,
   updateSessionState,
-  updateSessionWorkflowStep,
+  upsertContextSlot,
 } from '@goodboy/db';
 import type {
-  Agent,
   AgentId,
   AttachmentInput,
   BudgetAlert,
@@ -43,12 +41,9 @@ import type {
 import { CLI_CREDENTIAL, PROVIDER_API_KEY_ENV } from '@goodboy/types';
 import { tauriDatabase } from '../../../shared/lib/db';
 import { invokePermissionRuleList } from '../../../features/permissions/permissions';
-import {
-  invokeAgentInsert,
-  invokeAgentList,
-  invokeAgentUpdateStatus,
-} from '../../../features/workflows/workflows';
+import { invokeAgentList, invokeAgentUpdateStatus } from '../../../features/workflows/workflows';
 import { resolveProviderForTurn } from '../../../features/providers/routing';
+import { worktreeChangedFiles } from '../../../features/worktree/worktree';
 import {
   encodeAuthRequiredMessage,
   isAuthErrorMessage,
@@ -57,11 +52,7 @@ import {
 import { clampEffort, type EffortLevel } from '../../../features/chat/utils/chat-constants';
 import { verbosityDirective } from '../../../features/settings/verbosity';
 import { detectDrift } from '../../../features/session/drift-detection';
-import {
-  AGENT_KIND_DEFAULTS,
-  inferAgentKindFromName,
-  type AgentKind,
-} from '../../../features/session/agent-kind';
+import { AGENT_KIND_DEFAULTS, inferAgentKindFromName } from '../../../features/session/agent-kind';
 import { slotsForKind } from '../../../features/providers/slot-routing';
 import { refreshPricingTable } from '../../../features/providers/provider-pricing';
 import { AGENT_FEATURES } from '../../../shared/lib/features';
@@ -71,12 +62,16 @@ import { detectParallelGroup } from '../../parallel-turn';
 import { buildContextPreamble, buildPriorTurnsBlock, getModelContextWindow } from '../../preamble';
 import { applyAgentTurnState, cancelledRunIds } from '../../session-mutators';
 import {
-  applyHeuristicTitle,
+  buildGoalAttachmentsBlock,
   capturePlanFromTurn,
   emitTurnNudges,
   enqueueSummarizer,
   toRelPath,
 } from '../../turn-helpers';
+import { applyHeuristicTitle } from './applyHeuristicTitle';
+import { clusterBoundaryMarker, composeClusterBoundary } from '../workflows/clusterImplementation';
+import { completeResolvedAgent } from './completeResolvedAgent';
+import { resolvePhaseAgent } from './resolvePhaseAgent';
 import { resolveSkillPrompt } from './resolveSkillPrompt';
 import { persistAttachments } from './persistAttachments';
 import { dispatchParallelTurn } from './dispatchParallelTurn';
@@ -92,6 +87,12 @@ type Input = {
   override?: TurnProviderOverride;
   onNewAlerts?: (alerts: ReadonlyArray<BudgetAlert>) => void;
 };
+
+// Machine-derived context slot carrying `git diff --numstat` lines for the
+// session's changed files (vs the same merge-base as the desktop file-changes
+// view). Deliberately NOT a SLOT_KEY: it's desktop state mirrored to mobile
+// through the snapshot, not an agent-visible or user-editable slot.
+const FILES_TOUCHED_NUMSTAT_SLOT = 'files_touched_numstat';
 
 const EFFORT_FLAG: Readonly<Record<string, string>> = {
   minimal: 'minimal',
@@ -196,37 +197,81 @@ export const sendTurn = (set: SetFn, get: GetFn) => {
         const nextDef = template.steps.find((s) => s.id === activeAgentRow!.stepId) ?? null;
         if (nextDef) {
           const sortedDefs = [...template.steps].sort((a, b) => a.ordinal - b.ordinal);
-          const prevDef =
-            sortedDefs
-              .filter((d) => d.ordinal < nextDef.ordinal)
-              .reverse()
-              .find((d) => runAgents.some((r) => r.stepId === d.id && r.status === 'completed')) ??
-            null;
-          const prevRun = prevDef
-            ? (runAgents.find((r) => r.stepId === prevDef.id && r.status === 'completed') ?? null)
-            : null;
-          const isFirstTurnOfStep = !runAgents.some(
-            (r) => r.stepId === nextDef.id && r.status !== 'pending',
+          const predecessorDefinitions = sortedDefs.filter(
+            (definition) => definition.ordinal < nextDef.ordinal,
           );
-          if (prevDef && prevRun && isFirstTurnOfStep) {
-            const propagator = new WorkflowPropagator({
-              summarizer: { summarizePhaseOutput: async (text) => text },
+          const completedPredecessors = predecessorDefinitions.flatMap(
+            (definition, _index, definitions) => {
+              if (definition.parallelGroup !== undefined) {
+                const groupDefinitions = definitions.filter(
+                  (candidate) => candidate.parallelGroup === definition.parallelGroup,
+                );
+                if (groupDefinitions.at(-1)?.id !== definition.id) {
+                  return [];
+                }
+                const representative = groupDefinitions
+                  .map((groupDefinition) =>
+                    runAgents.find(
+                      (agent) =>
+                        agent.stepId === groupDefinition.id && agent.status === 'completed',
+                    ),
+                  )
+                  .find((agent) => agent != null);
+                if (representative == null) {
+                  return [];
+                }
+                const groupSummary = representative.outputSummary ?? '';
+                return [
+                  {
+                    ...representative,
+                    ordinal: groupDefinitions.at(-1)?.ordinal ?? definition.ordinal,
+                    name: groupDefinitions[0]?.name ?? definition.name,
+                    outputSummary: groupSummary.startsWith('## workflow handoff\n')
+                      ? groupSummary.slice('## workflow handoff\n'.length)
+                      : groupSummary,
+                  },
+                ];
+              }
+              const completedAgent = runAgents.find(
+                (agent) => agent.stepId === definition.id && agent.status === 'completed',
+              );
+              return completedAgent == null ? [] : [completedAgent];
+            },
+          );
+          const immediatePredecessor = completedPredecessors.at(-1) ?? null;
+          const hasAssistantTurn = (before.transcripts[activeAgentId] ?? []).some(
+            (event) => event.kind === 'assistant_text',
+          );
+          if (immediatePredecessor != null && !hasAssistantTurn) {
+            const carryForwardContext = buildChainCarryForward({
+              steps: completedPredecessors.map((agent) => ({
+                ordinal: agent.ordinal,
+                name: agent.name,
+                outputSummary: agent.outputSummary,
+              })),
             });
-            const transition = await propagator.buildTransition({
-              fromOrdinal: prevDef.ordinal,
-              toOrdinal: nextDef.ordinal,
-              completedPhaseOutput: prevRun.outputSummary ?? '',
-              existingSlots: get().sessionSlots[sessionId] ?? [],
-              at: now(),
-            });
-            phasePromptCarryForward = transition.carryForwardContext;
+            const predecessorSummary = immediatePredecessor.outputSummary ?? '';
+            const isDegraded =
+              predecessorSummary.trim().length === 0 ||
+              isFallbackStepOutputSummary({ summary: predecessorSummary });
+            const durationMs =
+              immediatePredecessor.startedAt != null && immediatePredecessor.completedAt != null
+                ? new Date(immediatePredecessor.completedAt).getTime() -
+                  new Date(immediatePredecessor.startedAt).getTime()
+                : null;
+            phasePromptCarryForward = carryForwardContext;
             phaseTransitionEvent = {
               kind: 'step_transition',
               runId: 'pending' as ProviderRunId,
-              fromStep: { ordinal: prevDef.ordinal, name: prevDef.name },
+              fromStep: {
+                ordinal: immediatePredecessor.ordinal,
+                name: immediatePredecessor.name,
+              },
               toStep: { ordinal: nextDef.ordinal, name: nextDef.name },
-              carryForwardContext: transition.carryForwardContext,
-              at: transition.at,
+              carryForwardContext,
+              ...(isDegraded && { degraded: true }),
+              ...(durationMs != null && { durationMs }),
+              at: now(),
             };
           }
           phaseDefinition = nextDef;
@@ -300,21 +345,31 @@ export const sendTurn = (set: SetFn, get: GetFn) => {
 
     const provider: ProviderId = routingDecision.selectedProvider;
     const agentKindModel = get().agentModelOverride[activeAgentId] ?? null;
+    const agentModelApplies =
+      agentKindModel != null &&
+      (agentProvider != null
+        ? agentProvider === routingDecision.selectedProvider
+        : routingDecision.selectedProvider === 'anthropic');
     const turnOverrideActive = turnOverride !== undefined && effectiveOverride === turnOverride;
     const autoStepModel =
       phaseDefinition != null && !phaseDefinition.modelOverride
         ? (autoModelForRole(phaseDefinition.role ?? 'custom', [provider])?.model ?? null)
         : null;
-    const model =
-      phaseDefinition?.modelOverride && phaseDefinition.providerOverride === undefined
-        ? phaseDefinition.modelOverride
-        : autoStepModel != null
-          ? autoStepModel
-          : turnOverrideActive
-            ? routingDecision.selectedModel
-            : routingDecision.fallbackUsed
+    const model = resolveModelForProvider({
+      provider,
+      modelId:
+        phaseDefinition?.modelOverride && phaseDefinition.providerOverride === undefined
+          ? phaseDefinition.modelOverride
+          : autoStepModel != null
+            ? autoStepModel
+            : turnOverrideActive
               ? routingDecision.selectedModel
-              : (agentKindModel ?? routingDecision.selectedModel);
+              : routingDecision.fallbackUsed
+                ? routingDecision.selectedModel
+                : agentModelApplies
+                  ? agentKindModel
+                  : routingDecision.selectedModel,
+    });
 
     const wsBindings = get().workspaceOverrides[session.workspaceId]?.providerBindings ?? {};
     const sessBindings = get().sessionOverrides[sessionId]?.providerBindings ?? {};
@@ -391,26 +446,14 @@ export const sendTurn = (set: SetFn, get: GetFn) => {
         ? runsForWorkflowRun(runsForSession, phaseWorkflowRunId)
         : runsForSession;
       const reusable = findReusableAgent(scopedRuns, phaseDefinition.id);
-      let resolved: Agent;
-      if (reusable) {
-        resolved = await invokeAgentUpdateStatus(reusable.id, {
-          status: 'running',
-          providerRunId: runId,
-          startedAt: now(),
-        });
-      } else {
-        resolved = await invokeAgentInsert({
-          sessionId,
-          stepId: phaseDefinition.id,
-          ...(phaseWorkflowRunId != null && { workflowRunId: phaseWorkflowRunId }),
-          ordinal: phaseDefinition.ordinal,
-          name: phaseDefinition.name,
-          status: 'running',
-          providerRunId: runId,
-          startedAt: now(),
-          kind: inferAgentKindFromName(phaseDefinition.name),
-        });
-      }
+      const resolved = await resolvePhaseAgent({
+        sessionId,
+        definition: phaseDefinition,
+        workflowRunId: phaseWorkflowRunId,
+        reusable,
+        providerRunId: runId,
+        now,
+      });
       resolvedAgentId = resolved.id;
       const refreshedRuns = await invokeAgentList(sessionId);
       set((state) => ({
@@ -419,7 +462,8 @@ export const sendTurn = (set: SetFn, get: GetFn) => {
       if (phaseTransitionEvent) {
         get().appendTurnEvent(activeAgentId, sessionId, { ...phaseTransitionEvent, runId });
       }
-    } else if (!phaseDefinition && parallelDispatch === null) {
+    }
+    if (!phaseDefinition && parallelDispatch === null) {
       await invokeAgentUpdateStatus(activeAgentId, {
         status: 'running',
         providerRunId: runId,
@@ -498,6 +542,7 @@ export const sendTurn = (set: SetFn, get: GetFn) => {
         userTurnText,
         userPromptForPhase,
         phasePromptCarryForward,
+        phaseWorkflowRunId,
         now,
       });
       return;
@@ -514,6 +559,27 @@ export const sendTurn = (set: SetFn, get: GetFn) => {
     const contextPreamble = buildContextPreamble(sharedSlots, slotFilter);
     if (contextPreamble.length > 0) {
       resolvedPrompt = `${contextPreamble}\n\n${resolvedPrompt}`;
+    }
+
+    const isClusterChild = !!agentRowEarly?.parentAgentId && earlyAgentKind === 'implementer';
+    if (isClusterChild && !resolvedPrompt.includes(clusterBoundaryMarker(activeAgentId))) {
+      resolvedPrompt = `${composeClusterBoundary(activeAgentId)}\n\n${resolvedPrompt}`;
+    }
+
+    const isKickoff =
+      agentRowEarly?.providerSessionId === undefined &&
+      (get().transcripts[activeAgentId] ?? []).length === 0;
+    const goalAttachments = [
+      ...(get().sessionAttachments[sessionId] ?? []),
+      ...(agentRowEarly?.workflowRunId
+        ? (get().workflowRunAttachments[agentRowEarly.workflowRunId] ?? [])
+        : []),
+    ];
+    const goalAttachmentsBlock = buildGoalAttachmentsBlock(earlyAgentKind, goalAttachments, {
+      isKickoff,
+    });
+    if (goalAttachmentsBlock.length > 0) {
+      resolvedPrompt = `${goalAttachmentsBlock}\n\n${resolvedPrompt}`;
     }
 
     const needsTextHistory =
@@ -603,7 +669,7 @@ export const sendTurn = (set: SetFn, get: GetFn) => {
     }
 
     if (isFirstTurn && !agentRowEarly?.parentAgentId) {
-      void applyHeuristicTitle(set, get, sessionId, activeAgentId, content);
+      void applyHeuristicTitle({ set, get, sessionId, agentId: activeAgentId, prompt: content });
     }
 
     const rawEffort = phaseDefinition?.effort ?? get().agentEffortOverride[activeAgentId] ?? null;
@@ -690,77 +756,19 @@ export const sendTurn = (set: SetFn, get: GetFn) => {
           : { kind: 'succeeded', finishedAt: now() },
       );
       if (resolvedAgentId && !wasCancelled) {
-        const ranAgent = get().sessionPhaseRuns[sessionId]?.find((r) => r.id === resolvedAgentId);
-        const ranKind = ranAgent
-          ? ((ranAgent.kind as AgentKind | undefined) ??
-            get().agentKindOverride[resolvedAgentId] ??
-            inferAgentKindFromName(ranAgent.name))
-          : null;
-        const isScoutNode =
-          ranKind === 'scout' &&
-          (ranAgent?.parentAgentId != null || extractScoutSplit(assistantText) != null);
-        if (isScoutNode) {
-          await get().advanceScoutTree(sessionId, resolvedAgentId, assistantText);
-        } else if (ranAgent?.parentAgentId) {
-          await get().advanceClusterImplementation(sessionId, resolvedAgentId, assistantText);
-        } else {
-          await invokeAgentUpdateStatus(resolvedAgentId, {
-            status: 'completed',
-            outputSummary: assistantText.slice(0, 2000),
-            completedAt: now(),
-          });
-          const refreshedRuns = await invokeAgentList(sessionId);
-          set((state) => {
-            if (!phaseDefinition) {
-              return {
-                sessionPhaseRuns: { ...state.sessionPhaseRuns, [sessionId]: refreshedRuns },
-              };
-            }
-            const target = state.sessions.find((s) => s.id === sessionId);
-            const runId2 =
-              phaseWorkflowRunId && target?.workflowRuns.some((r) => r.id === phaseWorkflowRunId)
-                ? phaseWorkflowRunId
-                : null;
-            if (runId2) {
-              void updateSessionWorkflowStep(
-                tauriDatabase,
-                sessionId,
-                runId2,
-                phaseDefinition.ordinal,
-                new Date().toISOString() as IsoDateTime,
-              );
-            }
-            return {
-              sessionPhaseRuns: { ...state.sessionPhaseRuns, [sessionId]: refreshedRuns },
-              sessions: state.sessions.map((s) => {
-                if (s.id !== sessionId || !runId2) {
-                  return s;
-                }
-                return {
-                  ...s,
-                  workflowRuns: s.workflowRuns.map((r) =>
-                    r.id === runId2 ? { ...r, currentStep: phaseDefinition!.ordinal } : r,
-                  ),
-                };
-              }),
-            };
-          });
-          void get().refreshUnreadWorkspaces();
-
-          shouldAutoAdvanceWorkflow = true;
-          if (ranKind === 'resolver') {
-            const resolvedMarker = extractCommentResolved(assistantText);
-            const wontfixMarker = extractCommentWontfix(assistantText);
-            const nextState = resolvedMarker ? 'committed' : wontfixMarker ? 'wontfix' : 'awaiting';
-            set((state) => ({
-              resolverState: { ...state.resolverState, [resolvedAgentId]: nextState },
-            }));
-            if (resolvedMarker || wontfixMarker) {
-              void get().activateNextResolver(sessionId);
-            }
-          }
+        const shouldAutoAdvance = await completeResolvedAgent({
+          set,
+          get,
+          sessionId,
+          resolvedAgentId,
+          assistantText,
+          now,
+        });
+        if (shouldAutoAdvance !== null) {
+          shouldAutoAdvanceWorkflow = shouldAutoAdvance;
         }
-      } else if (resolvedAgentId && wasCancelled) {
+      }
+      if (resolvedAgentId && wasCancelled) {
         const refreshedRuns = await invokeAgentList(sessionId);
         set((state) => ({
           sessionPhaseRuns: { ...state.sessionPhaseRuns, [sessionId]: refreshedRuns },
@@ -815,6 +823,30 @@ export const sendTurn = (set: SetFn, get: GetFn) => {
         }
         if (result.openQuestionsChanged) {
           await get().loadSessionOpenQuestions(sessionId);
+        }
+        // Mirror the session's git file-change numstat into a context slot so the
+        // mobile client gets BOTH the changed-file list and per-file +/- counts
+        // from one value, computed against the SAME merge-base as the desktop's
+        // own file-changes view (worktree_changed_files). This is desktop-machine
+        // state (not in SLOT_KEYS / the desktop context UI), written directly so
+        // it mirrors generically through the snapshot's context_slots projection.
+        // The existing `files_touched` slot is left untouched (mobile falls back
+        // to it, paths-only, when this slot is absent). Best-effort: a git failure
+        // must not fail the turn.
+        try {
+          const changed = await worktreeChangedFiles(workingDir);
+          await upsertContextSlot(
+            tauriDatabase,
+            sessionId,
+            { key: FILES_TOUCHED_NUMSTAT_SLOT, value: changed.numstat, enabled: true },
+            'summarizer',
+          );
+          const refreshedSlots = await listContextSlotsForSession(tauriDatabase, sessionId);
+          set((state) => ({
+            sessionSlots: { ...state.sessionSlots, [sessionId]: refreshedSlots },
+          }));
+        } catch (e) {
+          console.error('files_touched_numstat slot write failed', e);
         }
       } catch (e) {
         console.error('autoPopulateContext failed', e);

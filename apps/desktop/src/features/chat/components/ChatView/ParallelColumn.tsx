@@ -1,9 +1,14 @@
-import { useMemo } from 'react';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import { ArrowDown } from 'lucide-react';
-import type { ProviderRunId } from '@goodboy/types';
-import { useTranscript } from '../../../../store';
+import type { Agent, ProviderRunId } from '@goodboy/types';
+import { ScrollFade, StatusDot } from '@goodboy/ui';
+import { useAppStore, useTranscript } from '../../../../store';
 import { filterEventsByRunId, reduceTranscript } from '../../utils/transcript-items';
+import { clusterOperations } from '../../utils/cluster-operations';
+import { inferAgentKindFromName } from '../../../session/agent-kind';
+import { AgentAvatar } from '../../../../shared/components/AgentAvatar';
 import { TranscriptCard } from '../TranscriptCards';
+import { OperationsCluster } from '../OperationsCluster';
 import { useScrollPin } from './useScrollPin';
 
 type Props = {
@@ -25,35 +30,79 @@ export const ParallelColumn = ({
 }: Props) => {
   const columnEvents = useMemo(() => filterEventsByRunId(events, runId), [events, runId]);
   const items = useMemo(() => reduceTranscript(columnEvents), [columnEvents]);
-  const { scrollerRef, pinned, onScroll } = useScrollPin([items]);
+  const rows = useMemo(() => clusterOperations(items), [items]);
+  const { scrollerRef, pinned, onScroll } = useScrollPin([rows]);
+  const fadeHostRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const viewport = fadeHostRef.current?.querySelector<HTMLDivElement>('.overflow-y-auto');
+    if (!viewport) {
+      return;
+    }
+    scrollerRef.current = viewport;
+    viewport.addEventListener('scroll', onScroll, { passive: true });
+    return () => viewport.removeEventListener('scroll', onScroll);
+  }, [scrollerRef, onScroll]);
+
+  const agent = useAppStore((s) => {
+    for (const runs of Object.values(s.sessionPhaseRuns)) {
+      const match = (runs as ReadonlyArray<Agent>).find((r) => r.runId === runId);
+      if (match) {
+        return match;
+      }
+    }
+    return null;
+  });
+  const turnRunning = useAppStore((s) =>
+    agent ? s.agentTurnState[agent.id]?.kind === 'running' : false,
+  );
+  const isRunning = turnRunning || agent?.status === 'running';
+  const kind = agent ? inferAgentKindFromName(agent.name) : 'generic';
+  const label = agent?.name ?? `run ${index + 1}`;
 
   return (
     <div
       data-run-column={runId}
       className="flex min-w-0 flex-col border-r border-border last:border-r-0"
     >
-      <div className="border-b border-border px-3 py-1.5 text-xs font-medium text-muted-foreground">
-        p{index + 1}
+      <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1.5 text-xs font-medium text-muted-foreground">
+        <AgentAvatar kind={kind} size="sm" title={label} />
+        <span className="min-w-0 truncate text-foreground/80">{label}</span>
+        {isRunning ? (
+          <StatusDot tone="info" size="sm" pulsing ariaLabel="running" className="ml-auto" />
+        ) : null}
       </div>
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        <div ref={scrollerRef} onScroll={onScroll} className="flex-1 overflow-y-auto px-3 py-3">
-          {items.length === 0 ? (
-            <p className="text-xs text-muted-foreground">no events yet for run p{index + 1}.</p>
+      <div ref={fadeHostRef} className="relative flex min-h-0 flex-1 flex-col">
+        <ScrollFade className="flex-1" viewportClassName="px-3 py-3">
+          {rows.length === 0 ? (
+            <p className="text-xs text-muted-foreground">no events yet for {label}.</p>
           ) : (
             <ul className="flex flex-col gap-2.5">
-              {items.map((item) => (
-                <li key={item.key}>
-                  <TranscriptCard
-                    item={item}
-                    workingDir={workingDir}
-                    onRefreshAuth={onRefreshAuth}
-                    onOpenDiff={onOpenDiff}
-                  />
+              {rows.map((row) => (
+                <li key={row.key}>
+                  {row.kind === 'operations' ? (
+                    <OperationsCluster
+                      items={row.items}
+                      sessionId={agent?.sessionId ?? null}
+                      agentId={agent?.id ?? null}
+                      workingDir={workingDir}
+                      onRefreshAuth={onRefreshAuth}
+                      onOpenDiff={onOpenDiff}
+                    />
+                  ) : (
+                    <TranscriptCard
+                      item={row.item}
+                      sessionId={agent?.sessionId ?? null}
+                      agentId={agent?.id ?? null}
+                      workingDir={workingDir}
+                      onRefreshAuth={onRefreshAuth}
+                      onOpenDiff={onOpenDiff}
+                    />
+                  )}
                 </li>
               ))}
             </ul>
           )}
-        </div>
+        </ScrollFade>
         {!pinned && (
           <button
             type="button"

@@ -6,20 +6,14 @@ import type {
   SessionId,
   WorkspaceId,
 } from '@goodboy/types';
+import { slugifyBranch } from '../../../../shared/utils/slugifyBranch';
 import { useAppStore, useSessions } from '../../../../store';
 import { gitlabFetchAssignedIssues, type GitlabIssue } from '../client';
 
 const SLUG_MAX_LEN = 48;
 
 export const slugify = (input: string): string => {
-  return input
-    .toLowerCase()
-    .replace(/[^a-z0-9\s-]+/g, '')
-    .trim()
-    .replace(/[\s_]+/g, '-')
-    .replace(/-+/g, '-')
-    .slice(0, SLUG_MAX_LEN)
-    .replace(/-+$/, '');
+  return slugifyBranch({ input, maxLength: SLUG_MAX_LEN });
 };
 
 export const gitlabBranchSlug = (issue: GitlabIssue): string => {
@@ -91,13 +85,15 @@ export const resolveIssueSessions = (
   issues: ReadonlyArray<GitlabIssue>,
   sessions: ReadonlyArray<Session>,
   sessionBranches: Readonly<Record<string, string>>,
-  sessionExternalTasks: Readonly<Record<string, SessionExternalTask>>,
+  sessionExternalTasks: Readonly<Record<string, ReadonlyArray<SessionExternalTask>>>,
 ): Map<string, SessionId> => {
   const byIssue = new Map<string, SessionId>();
   for (const session of sessions) {
-    const task = sessionExternalTasks[session.id];
-    if (task && task.provider === 'gitlab' && !byIssue.has(task.externalId)) {
-      byIssue.set(task.externalId, session.id);
+    const tasks = sessionExternalTasks[session.id] ?? [];
+    for (const task of tasks) {
+      if (task.provider === 'gitlab' && !byIssue.has(task.externalId)) {
+        byIssue.set(task.externalId, session.id);
+      }
     }
   }
   for (const issue of issues) {
@@ -120,7 +116,12 @@ export type UseGitlabIssues = {
   readonly refetch: () => void;
 };
 
-export const useGitlabIssues = (workspaceId: WorkspaceId): UseGitlabIssues => {
+type HookParams = {
+  readonly workspaceId: WorkspaceId;
+  readonly isEnabled?: boolean;
+};
+
+export const useGitlabIssues = ({ workspaceId, isEnabled = true }: HookParams): UseGitlabIssues => {
   const sessions = useSessions();
   const sessionExternalTasks = useAppStore((s) => s.sessionExternalTasks);
   const sessionBranches = useAppStore((s) => s.sessionBranches);
@@ -135,6 +136,12 @@ export const useGitlabIssues = (workspaceId: WorkspaceId): UseGitlabIssues => {
   const [error, setError] = useState<string | null>(null);
 
   const fetchIssues = useCallback(async () => {
+    if (!isEnabled) {
+      setIssues([]);
+      setLoading(false);
+      setError(null);
+      return;
+    }
     if (!host) {
       setIssues([]);
       return;
@@ -149,7 +156,7 @@ export const useGitlabIssues = (workspaceId: WorkspaceId): UseGitlabIssues => {
     } finally {
       setLoading(false);
     }
-  }, [workspaceId, host]);
+  }, [workspaceId, host, isEnabled]);
 
   useEffect(() => {
     void fetchIssues();

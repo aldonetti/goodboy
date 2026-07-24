@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { IsoDateTime, ProviderRunId, Session } from '@goodboy/types';
 
@@ -38,11 +38,13 @@ const {
     providerSpendBreakdown: ReadonlyArray<never>;
     selectedAgentId: Record<string, string>;
     agentTurnState: Record<string, never>;
-    agentModelOverride: Record<string, never>;
+    agentModelOverride: Record<string, string>;
+    agentProviderOverride: Record<string, never>;
     agentKindOverride: Record<string, never>;
     agentRunHistory: Record<string, never>;
     agentDraft: Record<string, string>;
     agentAttachments: Record<string, ReadonlyArray<never>>;
+    agentQueue: Record<string, ReadonlyArray<{ id: string }>>;
     sessionNudges: Record<string, null>;
     sessionPhaseRuns: Record<string, ReadonlyArray<never>>;
     phaseTemplates: Record<string, never>;
@@ -50,6 +52,8 @@ const {
     clearAgentDraft: (agentId: string) => void;
     setAgentAttachments: (agentId: string, attachments: ReadonlyArray<never>) => void;
     clearAgentAttachments: (agentId: string) => void;
+    setAgentQueue: (agentId: string, queue: ReadonlyArray<{ id: string }>) => void;
+    clearAgentQueue: (agentId: string) => void;
     dismissSessionNudge: () => Promise<void>;
     acceptSessionNudgeHandoff: () => Promise<void>;
     spawnAgent: () => Promise<void>;
@@ -79,10 +83,12 @@ const {
     selectedAgentId: { 'session-1': 'agent-1' },
     agentTurnState: {},
     agentModelOverride: {},
+    agentProviderOverride: {},
     agentKindOverride: {},
     agentRunHistory: {},
     agentDraft: {},
     agentAttachments: {},
+    agentQueue: {},
     sessionNudges: {},
     sessionPhaseRuns: {},
     phaseTemplates: {},
@@ -108,6 +114,17 @@ const {
         delete next[agentId];
         return { agentAttachments: next };
       }),
+    setAgentQueue: (agentId, queue) =>
+      set((s) => ({ agentQueue: { ...s.agentQueue, [agentId]: queue } })),
+    clearAgentQueue: (agentId) =>
+      set((s) => {
+        if (!(agentId in s.agentQueue)) {
+          return s;
+        }
+        const next = { ...s.agentQueue };
+        delete next[agentId];
+        return { agentQueue: next };
+      }),
     dismissSessionNudge: async () => undefined,
     acceptSessionNudgeHandoff: async () => undefined,
     spawnAgent: async () => undefined,
@@ -130,7 +147,12 @@ const {
 });
 
 function resetMockStore() {
-  mockStore.setState({ agentDraft: {}, agentAttachments: {}, sessionWorktrees: {} });
+  mockStore.setState({
+    agentDraft: {},
+    agentAttachments: {},
+    agentQueue: {},
+    sessionWorktrees: {},
+  });
 }
 
 vi.mock('../../../../store', () => ({
@@ -153,24 +175,45 @@ vi.mock('../../turn', () => ({
   readDroppedAttachment: readDroppedAttachmentMock,
 }));
 
-vi.mock('@goodboy/core', () => ({
-  buildClaudeFlags: () => ({ allowedTools: [], disallowedTools: [] }),
-  getDefaultTurnModel: () => 'claude-3-5-sonnet-latest',
-  getModelDescriptor: () => null,
-  PROVIDER_CAPABILITIES: {
+vi.mock('@goodboy/core', () => {
+  const capabilities = {
     anthropic: {
-      models: [{ id: 'claude-3-5-sonnet-latest', tier: 'turn', contextWindow: 200_000 }],
+      models: [{ id: 'claude-sonnet-4-6', tier: 'turn', contextWindow: 200_000 }],
     },
-    cursor: { models: [{ id: 'claude-sonnet-4-5', tier: 'turn', contextWindow: 200_000 }] },
+    cursor: {
+      models: [
+        { id: 'composer-2', tier: 'turn', contextWindow: 200_000 },
+        { id: 'claude-4.6-sonnet-medium', tier: 'turn', contextWindow: 200_000 },
+      ],
+    },
     codex: { models: [{ id: 'codex-latest', tier: 'turn', contextWindow: 128_000 }] },
-  },
-  resolveProvider: vi.fn(async () => ({
-    selectedProvider: 'anthropic',
-    selectedModel: 'claude-3-5-sonnet-latest',
-    reason: 'preference',
-  })),
-  assessTurnWeight: () => 'small',
-}));
+  };
+  const defaultTurnModel = (id: string) => (id === 'cursor' ? 'composer-2' : 'claude-sonnet-4-6');
+  return {
+    buildClaudeFlags: () => ({ allowedTools: [], disallowedTools: [] }),
+    getDefaultTurnModel: defaultTurnModel,
+    getModelDescriptor: () => null,
+    PROVIDER_CAPABILITIES: capabilities,
+    resolveModelForProvider: ({
+      provider,
+      modelId,
+    }: {
+      provider: keyof typeof capabilities;
+      modelId: string;
+    }) =>
+      capabilities[provider].models.some((m) => m.id === modelId)
+        ? modelId
+        : provider === 'cursor' && modelId === 'claude-sonnet-4-6'
+          ? 'claude-4.6-sonnet-medium'
+          : defaultTurnModel(provider),
+    resolveProvider: vi.fn(async () => ({
+      selectedProvider: 'anthropic',
+      selectedModel: 'claude-sonnet-4-6',
+      reason: 'preference',
+    })),
+    assessTurnWeight: () => 'small',
+  };
+});
 
 import { ChatInput } from './index';
 
@@ -216,6 +259,13 @@ describe('ChatInput, input wiring', () => {
     render(<ChatInput session={makeSession()} />);
     const textarea = screen.getByRole('textbox');
     expect((textarea as HTMLTextAreaElement).disabled).toBe(false);
+  });
+
+  it('focuses the textarea when requested by a transcript CTA', () => {
+    render(<ChatInput session={makeSession()} />);
+    const textarea = screen.getByRole('textbox');
+    window.dispatchEvent(new CustomEvent('goodboy:focus-composer'));
+    expect(document.activeElement).toBe(textarea);
   });
 
   it('textarea stays enabled when session is running so user can queue next message', () => {
@@ -275,9 +325,124 @@ describe('ChatInput, input wiring', () => {
     expect(sendTurnMock).toHaveBeenCalledWith(expect.objectContaining({ content: 'hi there' }));
   });
 
-  it('provider override persists across sends (regression for bug D)', async () => {
+  it('maps a stale session model into the selected provider namespace', async () => {
     const setSessionConfig = vi.fn(async () => undefined);
     mockStore.setState({ setSessionConfig });
+
+    const user = userEvent.setup();
+    render(
+      <ChatInput
+        session={makeSession({
+          providerPreference: {
+            defaultProvider: 'anthropic' as Session['providerPreference']['defaultProvider'],
+            allowTurnOverride: true,
+          },
+          providerOverride: 'cursor',
+          modelOverride: 'claude-sonnet-4-6',
+        })}
+      />,
+    );
+
+    const textarea = screen.getByRole('textbox');
+    await user.type(textarea, 'hello cursor');
+    await user.keyboard('{Enter}');
+
+    expect(sendTurnMock).toHaveBeenCalledOnce();
+    expect(sendTurnMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        override: { providerId: 'cursor', model: 'claude-4.6-sonnet-medium' },
+      }),
+    );
+  });
+
+  it('clears a codex model when switching the composer back to claude', async () => {
+    const setSessionConfig = vi.fn(async () => undefined);
+    mockStore.setState({ setSessionConfig });
+
+    const user = userEvent.setup();
+    render(
+      <ChatInput
+        session={makeSession({
+          providerPreference: {
+            defaultProvider: 'anthropic' as Session['providerPreference']['defaultProvider'],
+            allowTurnOverride: true,
+          },
+          providerOverride: 'codex',
+          modelOverride: 'codex-latest',
+        })}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: /Codex/ }));
+    await user.click(
+      within(screen.getByRole('dialog', { name: 'model picker' })).getByRole('button', {
+        name: 'Claude',
+      }),
+    );
+
+    expect(setSessionConfig).toHaveBeenCalledWith('session-1', {
+      providerOverride: 'anthropic',
+      modelOverride: null,
+    });
+
+    const textarea = screen.getByRole('textbox');
+    await user.type(textarea, 'back to claude');
+    await user.keyboard('{Enter}');
+
+    expect(sendTurnMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        override: { providerId: 'anthropic', model: 'claude-sonnet-4-6' },
+      }),
+    );
+  });
+
+  it('provider override persists across multiple sends (regression for bug D)', async () => {
+    const user = userEvent.setup();
+    render(
+      <ChatInput
+        session={makeSession({
+          providerPreference: {
+            defaultProvider: 'anthropic' as Session['providerPreference']['defaultProvider'],
+            allowTurnOverride: true,
+          },
+          providerOverride: 'cursor',
+        })}
+      />,
+    );
+
+    const textarea = screen.getByRole('textbox');
+    await user.type(textarea, 'first cursor turn');
+    await user.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(sendTurnMock).toHaveBeenCalledOnce();
+    });
+
+    await user.type(textarea, 'second cursor turn');
+    await user.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(sendTurnMock).toHaveBeenCalledTimes(2);
+    });
+
+    expect(sendTurnMock).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        content: 'first cursor turn',
+        override: { providerId: 'cursor', model: 'composer-2' },
+      }),
+    );
+    expect(sendTurnMock).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        content: 'second cursor turn',
+        override: { providerId: 'cursor', model: 'composer-2' },
+      }),
+    );
+  });
+
+  it('sends cursor when the picker shows cursor even with an anthropic agent model pin', async () => {
+    mockStore.setState({
+      agentModelOverride: { 'agent-1': 'claude-haiku-4-5' },
+    });
 
     const user = userEvent.setup();
     render(
@@ -293,13 +458,12 @@ describe('ChatInput, input wiring', () => {
     );
 
     const textarea = screen.getByRole('textbox');
-    await user.type(textarea, 'hello cursor');
+    await user.type(textarea, 'use cursor');
     await user.keyboard('{Enter}');
 
-    expect(sendTurnMock).toHaveBeenCalledOnce();
     expect(sendTurnMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        override: expect.objectContaining({ providerId: 'cursor' }),
+        override: { providerId: 'cursor', model: 'composer-2' },
       }),
     );
   });

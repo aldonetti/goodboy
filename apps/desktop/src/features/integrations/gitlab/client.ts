@@ -43,6 +43,20 @@ export const gitlabFetchAssignedIssues = async (
 export const issueIdentifier = (issue: GitlabIssue): string =>
   issue.references.full ?? `#${issue.iid}`;
 
+export type GitlabMergeStatus =
+  | 'unchecked'
+  | 'checking'
+  | 'can_be_merged'
+  | 'cannot_be_merged'
+  | 'cannot_be_merged_recheck'
+  | null;
+
+export type GitlabMrAuthor = {
+  username: string;
+  name: string;
+  avatarUrl: string | null;
+};
+
 export type GitlabMergeRequest = {
   id: number;
   iid: number;
@@ -55,7 +69,48 @@ export type GitlabMergeRequest = {
   targetBranch: string;
   draft: boolean;
   hasConflicts: boolean;
-  mergeStatus: string | null;
+  mergeStatus: GitlabMergeStatus;
+  updatedAt: string;
+  author?: GitlabMrAuthor | null;
+  reviewers?: ReadonlyArray<GitlabMrAuthor> | null;
+};
+
+export const gitlabFetchAssignedMrs = async (
+  workspaceId: WorkspaceId,
+  host: string,
+): Promise<GitlabMergeRequest[]> => {
+  return invoke<GitlabMergeRequest[]>('gitlab_fetch_assigned_mrs', { workspaceId, host });
+};
+
+export const gitlabFetchProjectMrs = async (
+  workspaceId: WorkspaceId,
+  host: string,
+  projectPath: string,
+): Promise<GitlabMergeRequest[]> => {
+  return invoke<GitlabMergeRequest[]>('gitlab_fetch_project_mrs', {
+    workspaceId,
+    host,
+    projectPath,
+  });
+};
+
+export type GitlabMergeStatusTone = 'success' | 'danger' | 'muted';
+
+export const humanizeMergeStatus = (
+  status: GitlabMergeStatus,
+): { label: string; tone: GitlabMergeStatusTone } | null => {
+  switch (status) {
+    case 'can_be_merged':
+      return { label: 'Can merge', tone: 'success' };
+    case 'cannot_be_merged':
+      return { label: 'Blocked', tone: 'danger' };
+    case 'checking':
+    case 'unchecked':
+    case 'cannot_be_merged_recheck':
+      return { label: 'Checking', tone: 'muted' };
+    default:
+      return null;
+  }
 };
 
 export const gitlabMrForBranch = async (
@@ -83,6 +138,84 @@ export const gitlabCreateMr = async (args: {
   draft: boolean;
 }): Promise<GitlabMergeRequest> => {
   return invoke<GitlabMergeRequest>('gitlab_create_mr', args);
+};
+
+export const gitlabMrDiff = async (
+  workspaceId: WorkspaceId,
+  host: string,
+  projectPath: string,
+  mrIid: number,
+): Promise<string> => {
+  return invoke<string>('gitlab_mr_diff', {
+    workspaceId,
+    host,
+    projectPath,
+    mrIid,
+  });
+};
+
+export type GitlabDiffRefs = {
+  baseSha: string;
+  headSha: string;
+  startSha: string;
+};
+
+export const gitlabMrDiffRefs = async (
+  workspaceId: WorkspaceId,
+  host: string,
+  projectPath: string,
+  mrIid: number,
+): Promise<GitlabDiffRefs> => {
+  return invoke<GitlabDiffRefs>('gitlab_mr_diff_refs', {
+    workspaceId,
+    host,
+    projectPath,
+    mrIid,
+  });
+};
+
+export type GitlabDiscussionPosition = {
+  baseSha: string;
+  headSha: string;
+  startSha: string;
+  newPath: string;
+  newLine?: number;
+  oldPath?: string;
+  oldLine?: number;
+};
+
+export const gitlabCreateMrDiscussion = async (
+  workspaceId: WorkspaceId,
+  host: string,
+  projectPath: string,
+  mrIid: number,
+  body: string,
+  position: GitlabDiscussionPosition,
+): Promise<string> => {
+  return invoke<string>('gitlab_create_mr_discussion', {
+    workspaceId,
+    host,
+    projectPath,
+    mrIid,
+    body,
+    position,
+  });
+};
+
+export const gitlabCreateMrNote = async (
+  workspaceId: WorkspaceId,
+  host: string,
+  projectPath: string,
+  mrIid: number,
+  body: string,
+): Promise<number> => {
+  return invoke<number>('gitlab_create_mr_note', {
+    workspaceId,
+    host,
+    projectPath,
+    mrIid,
+    body,
+  });
 };
 
 export const gitlabMergeMr = async (

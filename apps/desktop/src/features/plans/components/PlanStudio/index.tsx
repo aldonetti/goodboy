@@ -5,41 +5,56 @@ import {
   CheckCircle2,
   ClipboardList,
   Eye,
-  Loader2,
   Pencil,
   Play,
   RotateCw,
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { Divider, Markdown, Textarea, cn } from '@goodboy/ui';
+import {
+  Divider,
+  EmptyState,
+  Markdown,
+  ScrollFade,
+  Textarea,
+  Tooltip,
+  cn,
+  tintClasses,
+  type Tone,
+} from '@goodboy/ui';
 import type { Agent, PlanId, PlanStatus, PlanWithCount, SessionId } from '@goodboy/types';
 import { EMPTY_ARRAY, useAppStore, useSessionPlans } from '../../../../store';
-import { StudioShell } from '../../../../shared/components/StudioShell';
-import { ScrollFade } from '../../../../shared/components/ScrollFade';
+import { useToast } from '../../../../app/components/Toast';
 
-const PLAN_STATUS_STYLE: Record<PlanStatus, string> = {
-  active: 'bg-warning/10 text-warning',
-  consumed: 'bg-info/10 text-info',
-  superseded: 'bg-muted text-muted-foreground',
+const PLAN_STATUS_TONE: Record<PlanStatus, Tone> = {
+  active: 'warning',
+  consumed: 'info',
+  superseded: 'neutral',
+  discarded: 'neutral',
+};
+
+const PLAN_STATUS_OVERRIDE: Partial<Record<PlanStatus, string>> = {
   discarded: 'bg-muted/60 text-muted-foreground/70 line-through',
 };
 
+const planStatusStyle = (status: PlanStatus): string => {
+  const tint = tintClasses(PLAN_STATUS_TONE[status]);
+  return PLAN_STATUS_OVERRIDE[status] ?? cn(tint.bg, tint.text);
+};
+
 const PLAN_STATUS_LABEL: Record<PlanStatus, string> = {
-  active: 'Active',
-  consumed: 'Consumed',
-  superseded: 'Superseded',
-  discarded: 'Discarded',
+  active: 'active',
+  consumed: 'consumed',
+  superseded: 'superseded',
+  discarded: 'discarded',
 };
 
 interface Props {
   readonly sessionId: SessionId;
-  readonly workspaceName: string;
   readonly initialPlanId?: PlanId;
-  readonly onClose: () => void;
 }
 
-export function PlanStudio({ sessionId, workspaceName, initialPlanId, onClose }: Props) {
+export function PlanStudio({ sessionId, initialPlanId }: Props) {
   const plans = useSessionPlans(sessionId);
   const agents = useAppStore(
     (s) => s.sessionPhaseRuns[sessionId] ?? (EMPTY_ARRAY as ReadonlyArray<Agent>),
@@ -51,6 +66,8 @@ export function PlanStudio({ sessionId, workspaceName, initialPlanId, onClose }:
   const restorePlan = useAppStore((s) => s.restorePlan);
   const runPlan = useAppStore((s) => s.runPlan);
   const selectAgent = useAppStore((s) => s.selectAgent);
+  const setFocusedPlanId = useAppStore((s) => s.setFocusedPlanId);
+  const { showToast } = useToast();
 
   const [selectedId, setSelectedId] = useState<PlanId | null>(initialPlanId ?? null);
   const [mode, setMode] = useState<'preview' | 'edit'>('preview');
@@ -84,6 +101,10 @@ export function PlanStudio({ sessionId, workspaceName, initialPlanId, onClose }:
     if (selectedId) void loadConsumptionsForPlan(selectedId);
   }, [selectedId, loadConsumptionsForPlan]);
 
+  useEffect(() => {
+    setFocusedPlanId(sessionId, selectedId);
+  }, [sessionId, selectedId, setFocusedPlanId]);
+
   const selected: PlanWithCount | null = plans.find((p) => p.id === selectedId) ?? null;
 
   useEffect(() => {
@@ -102,14 +123,15 @@ export function PlanStudio({ sessionId, workspaceName, initialPlanId, onClose }:
     void updatePlanBody(sessionId, selected.id, next.title, next.bodyMd);
   }, [selected, draft, sessionId, updatePlanBody]);
 
-  const handleClose = useCallback(
-    (requestClose: () => void) => {
-      if (mode === 'edit') commitEdit();
-      setMode('preview');
-      requestClose();
-    },
-    [mode, commitEdit],
-  );
+  const flushEdit = useCallback(() => {
+    if (mode === 'edit') commitEdit();
+    setMode('preview');
+  }, [mode, commitEdit]);
+
+  const openAgent = (agentId: Agent['id']) => {
+    flushEdit();
+    void selectAgent(sessionId, agentId);
+  };
 
   const handleSelectPlan = (id: PlanId) => {
     if (mode === 'edit') commitEdit();
@@ -117,7 +139,7 @@ export function PlanStudio({ sessionId, workspaceName, initialPlanId, onClose }:
     setSelectedId(id);
   };
 
-  const handleTrigger = async (requestClose: () => void) => {
+  const handleTrigger = async () => {
     if (!selected || spawning) return;
     if (selected.status === 'consumed' && !retriggerArmed) {
       setRetriggerArmed(true);
@@ -136,7 +158,7 @@ export function PlanStudio({ sessionId, workspaceName, initialPlanId, onClose }:
     setSpawning(true);
     try {
       await runPlan(sessionId, selected.id);
-      handleClose(requestClose);
+      flushEdit();
     } finally {
       setSpawning(false);
     }
@@ -158,22 +180,35 @@ export function PlanStudio({ sessionId, workspaceName, initialPlanId, onClose }:
   const selectedAgentName = selected ? (creatorAgent?.name ?? 'unknown agent') : '';
 
   return (
-    <StudioShell
-      icon={ClipboardList}
-      title="Plans"
-      workspaceName={workspaceName}
-      closeLabel="close plan studio"
-      onClose={onClose}
-      variant="slot"
-    >
-      {(requestClose) => (
-        <>
-          <ScrollFade className="w-72 shrink-0">
-            <ul className="flex w-full flex-col gap-1 px-3 py-4">
-              {plans.length === 0 ? (
-                <li className="py-2 text-xs text-muted-foreground">No plans yet</li>
-              ) : (
-                plans.map((plan, idx) => {
+    <div className="relative flex h-full w-full flex-col bg-background">
+      <div className="flex shrink-0 items-center gap-2.5 px-6 py-4">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-success/10">
+          <ClipboardList size={16} aria-hidden className="text-success" />
+        </span>
+        <div className="flex flex-col">
+          <h1 className="text-xl font-semibold leading-snug text-foreground">Plans</h1>
+          <p className="text-sm text-muted-foreground">
+            Plans agents drafted for this session. Run one to spawn an executor.
+          </p>
+        </div>
+      </div>
+      <Divider />
+      <div className="flex min-h-0 flex-1">
+        {plans.length === 0 ? (
+          <div className="mx-auto w-full max-w-2xl px-6 py-5">
+            <EmptyState
+              bordered
+              tone="success"
+              icon={ClipboardList}
+              title="No plans yet"
+              description="Plans appear here once an agent drafts one. Run a planning agent to get started."
+            />
+          </div>
+        ) : (
+          <>
+            <ScrollFade className="w-72 shrink-0">
+              <ul className="flex w-full flex-col gap-1 px-3 py-4">
+                {plans.map((plan, idx) => {
                   const isSel = plan.id === selectedId;
                   const isDiscarded = plan.status === 'discarded';
                   return (
@@ -188,13 +223,13 @@ export function PlanStudio({ sessionId, workspaceName, initialPlanId, onClose }:
                         )}
                       >
                         <div className="flex w-full items-center justify-between gap-1.5">
-                          <span className="shrink-0 text-2xs uppercase tracking-wide text-muted-foreground">
-                            Plan {idx + 1}
+                          <span className="shrink-0 text-2xs lowercase tracking-wide text-muted-foreground">
+                            plan {idx + 1}
                           </span>
                           <span
                             className={cn(
-                              'inline-flex w-20 shrink-0 items-center justify-center rounded-full px-1.5 py-0.5 text-[9px] uppercase tracking-wide',
-                              PLAN_STATUS_STYLE[plan.status],
+                              'inline-flex w-20 shrink-0 items-center justify-center rounded-full px-1.5 py-0.5 text-[9px] lowercase tracking-wide',
+                              planStatusStyle(plan.status),
                             )}
                           >
                             {PLAN_STATUS_LABEL[plan.status]}
@@ -207,245 +242,254 @@ export function PlanStudio({ sessionId, workspaceName, initialPlanId, onClose }:
                       </button>
                     </li>
                   );
-                })
-              )}
-            </ul>
-          </ScrollFade>
-          <Divider orientation="vertical" />
-          <div className="min-h-0 flex-1">
-            <div className="mx-auto flex h-full min-h-0 min-w-0 w-full max-w-3xl flex-col gap-2 px-6 py-4">
-              {selected ? (
-                <>
-                  <div className="flex shrink-0 items-start gap-3">
-                    <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-2xs text-muted-foreground">
-                      <div className="flex items-center gap-1.5">
-                        <Sparkles size={11} aria-hidden className="shrink-0 text-warning" />
-                        <span>Created by</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (creatorDeleted) {
-                              window.alert(
-                                `Agent "${selectedAgentName}" has been deleted and can no longer be opened.`,
-                              );
-                              return;
+                })}
+              </ul>
+            </ScrollFade>
+            <Divider orientation="vertical" />
+            <div className="min-h-0 flex-1">
+              <div className="mx-auto flex h-full min-h-0 min-w-0 w-full max-w-3xl flex-col gap-2 px-6 py-4">
+                {selected ? (
+                  <>
+                    <div className="flex shrink-0 items-start gap-3">
+                      <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-2xs text-muted-foreground">
+                        <div className="flex items-center gap-1.5">
+                          <Sparkles size={11} aria-hidden className="shrink-0 text-warning" />
+                          <span>Created by</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (creatorDeleted) {
+                                showToast(
+                                  'info',
+                                  `agent "${selectedAgentName}" was deleted and can no longer be opened`,
+                                );
+                                return;
+                              }
+                              openAgent(selected.agentId);
+                            }}
+                            className={cn(
+                              'truncate font-medium underline-offset-2',
+                              creatorDeleted
+                                ? 'cursor-help text-muted-foreground line-through hover:text-foreground'
+                                : 'text-foreground hover:underline',
+                            )}
+                            title={
+                              creatorDeleted
+                                ? 'Agent deleted, click for details'
+                                : 'Open creator agent'
                             }
-                            void selectAgent(sessionId, selected.agentId);
-                            handleClose(requestClose);
-                          }}
-                          className={cn(
-                            'truncate font-medium underline-offset-2',
-                            creatorDeleted
-                              ? 'cursor-help text-muted-foreground line-through hover:text-foreground'
-                              : 'text-foreground hover:underline',
-                          )}
-                          title={
-                            creatorDeleted
-                              ? 'Agent deleted, click for details'
-                              : 'Open creator agent'
-                          }
-                        >
-                          {selectedAgentName}
-                        </button>
-                        {creatorDeleted ? (
-                          <span className="shrink-0 rounded-sm bg-muted px-1 text-[9px] uppercase tracking-wide text-muted-foreground">
-                            Deleted
-                          </span>
-                        ) : null}
-                        <span aria-hidden>·</span>
-                        <span className="shrink-0">{fmtTimestamp(selected.createdAt)}</span>
+                          >
+                            {selectedAgentName}
+                          </button>
+                          {creatorDeleted ? (
+                            <span className="shrink-0 rounded-sm bg-muted px-1 text-[9px] uppercase tracking-wide text-muted-foreground">
+                              Deleted
+                            </span>
+                          ) : null}
+                          <span aria-hidden>·</span>
+                          <span className="shrink-0">{fmtTimestamp(selected.createdAt)}</span>
+                        </div>
+                        {consumptions.map((c) => {
+                          const ag = agents.find((a) => a.id === c.agentId);
+                          const isDeleted = !ag;
+                          const displayName = ag?.name ?? c.agentName ?? c.agentId.substring(0, 8);
+                          return (
+                            <div key={c.id} className="flex items-center gap-1.5">
+                              <CheckCircle2 size={11} aria-hidden className="shrink-0 text-info" />
+                              <span>Consumed by</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (isDeleted) {
+                                    showToast(
+                                      'info',
+                                      `agent "${displayName}" was deleted and can no longer be opened`,
+                                    );
+                                    return;
+                                  }
+                                  openAgent(c.agentId);
+                                }}
+                                className={cn(
+                                  'truncate font-medium underline-offset-2',
+                                  isDeleted
+                                    ? 'cursor-help text-muted-foreground line-through hover:text-foreground'
+                                    : 'text-foreground hover:underline',
+                                )}
+                                title={
+                                  isDeleted ? 'Agent deleted, click for details' : 'Open agent'
+                                }
+                              >
+                                {displayName}
+                              </button>
+                              {isDeleted ? (
+                                <span className="shrink-0 rounded-sm bg-muted px-1 text-[9px] uppercase tracking-wide text-muted-foreground">
+                                  Deleted
+                                </span>
+                              ) : null}
+                              <span aria-hidden>·</span>
+                              <span className="shrink-0">{fmtTimestamp(c.consumedAt)}</span>
+                            </div>
+                          );
+                        })}
                       </div>
-                      {consumptions.map((c) => {
-                        const ag = agents.find((a) => a.id === c.agentId);
-                        const isDeleted = !ag;
-                        const displayName = ag?.name ?? c.agentName ?? c.agentId.substring(0, 8);
-                        return (
-                          <div key={c.id} className="flex items-center gap-1.5">
-                            <CheckCircle2 size={11} aria-hidden className="shrink-0 text-info" />
-                            <span>Consumed by</span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <div
+                          role="tablist"
+                          aria-label="Content mode"
+                          className={cn(
+                            'inline-flex items-center rounded-md border border-border-soft p-0.5',
+                            selected.status === 'discarded' && 'opacity-50',
+                          )}
+                        >
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={mode === 'preview'}
+                            onClick={() => {
+                              if (mode === 'edit') commitEdit();
+                              setMode('preview');
+                            }}
+                            className={cn(
+                              'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs transition',
+                              mode === 'preview'
+                                ? 'bg-muted text-foreground'
+                                : 'text-muted-foreground hover:text-foreground',
+                            )}
+                            title="Preview rendered markdown"
+                          >
+                            <Eye size={11} aria-hidden />
+                            Preview
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={mode === 'edit'}
+                            disabled={selected.status === 'discarded'}
+                            onClick={() => setMode('edit')}
+                            className={cn(
+                              'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs transition',
+                              mode === 'edit'
+                                ? 'bg-muted text-foreground'
+                                : 'text-muted-foreground hover:text-foreground',
+                              selected.status === 'discarded' &&
+                                'cursor-not-allowed hover:text-muted-foreground',
+                            )}
+                            title={
+                              selected.status === 'discarded'
+                                ? 'Discarded plans cannot be edited, restore first'
+                                : 'Edit markdown source'
+                            }
+                          >
+                            <Pencil size={11} aria-hidden />
+                            Edit
+                          </button>
+                        </div>
+                        {selected.status !== 'discarded' ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleTrigger()}
+                            disabled={spawning}
+                            className={cn(
+                              'inline-flex items-center justify-center gap-1.5 rounded-md border border-transparent px-2.5 py-1 text-xs font-medium shadow-sm transition-colors',
+                              retriggerArmed
+                                ? 'w-36 bg-warning/15 text-warning hover:bg-warning/20'
+                                : 'bg-primary text-primary-foreground hover:bg-primary/90',
+                              spawning && 'cursor-not-allowed opacity-60 animate-border-pulse',
+                            )}
+                            title={
+                              retriggerArmed
+                                ? 'Already consumed, click again to confirm and spawn a fresh agent'
+                                : selected.status === 'consumed' || selected.status === 'superseded'
+                                  ? 'Plan already ran, click to replay (asks for confirmation)'
+                                  : 'Spawn new agent to execute this plan'
+                            }
+                          >
+                            {retriggerArmed ? (
+                              <AlertTriangle size={12} aria-hidden />
+                            ) : selected.status === 'active' ? (
+                              <Play size={12} aria-hidden className="fill-current" />
+                            ) : (
+                              <RotateCw size={12} aria-hidden />
+                            )}
+                            {retriggerArmed
+                              ? 'Confirm replay'
+                              : selected.status === 'active'
+                                ? 'Start'
+                                : 'Replay'}
+                          </button>
+                        ) : null}
+                        {selected.status === 'consumed' ? (
+                          <Tooltip content="Consumed plans cannot be deleted">
+                            <span
+                              className="inline-flex cursor-not-allowed items-center justify-center rounded-md border border-border-soft p-1.5 text-danger/30"
+                              aria-label="Consumed plans cannot be deleted"
+                            >
+                              <Trash2 size={13} aria-hidden />
+                            </span>
+                          </Tooltip>
+                        ) : selected.status === 'discarded' ? (
+                          <Tooltip content="Restore plan">
                             <button
                               type="button"
-                              onClick={() => {
-                                if (isDeleted) {
-                                  window.alert(
-                                    `Agent "${displayName}" has been deleted and can no longer be opened.`,
-                                  );
-                                  return;
-                                }
-                                void selectAgent(sessionId, c.agentId);
-                                handleClose(requestClose);
-                              }}
-                              className={cn(
-                                'truncate font-medium underline-offset-2',
-                                isDeleted
-                                  ? 'cursor-help text-muted-foreground line-through hover:text-foreground'
-                                  : 'text-foreground hover:underline',
-                              )}
-                              title={isDeleted ? 'Agent deleted, click for details' : 'Open agent'}
+                              onClick={() => handleRestore(selected)}
+                              aria-label="Restore plan"
+                              className="inline-flex items-center justify-center rounded-md border border-info/20 p-1.5 text-info transition hover:border-info/40 hover:bg-info/10"
                             >
-                              {displayName}
+                              <ArchiveRestore size={13} aria-hidden />
                             </button>
-                            {isDeleted ? (
-                              <span className="shrink-0 rounded-sm bg-muted px-1 text-[9px] uppercase tracking-wide text-muted-foreground">
-                                Deleted
-                              </span>
-                            ) : null}
-                            <span aria-hidden>·</span>
-                            <span className="shrink-0">{fmtTimestamp(c.consumedAt)}</span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <div
-                        role="tablist"
-                        aria-label="Content mode"
-                        className={cn(
-                          'inline-flex items-center rounded-md border border-border-soft p-0.5',
-                          selected.status === 'discarded' && 'opacity-50',
+                          </Tooltip>
+                        ) : (
+                          <Tooltip content="Delete plan (soft delete, click restore to recover)">
+                            <button
+                              type="button"
+                              onClick={() => handleDiscard(selected)}
+                              aria-label="Delete plan"
+                              className="inline-flex items-center justify-center rounded-md border border-danger/20 p-1.5 text-danger transition hover:border-danger/40 hover:bg-danger/10"
+                            >
+                              <Trash2 size={13} aria-hidden />
+                            </button>
+                          </Tooltip>
                         )}
-                      >
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={mode === 'preview'}
-                          onClick={() => {
-                            if (mode === 'edit') commitEdit();
-                            setMode('preview');
-                          }}
-                          className={cn(
-                            'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs transition',
-                            mode === 'preview'
-                              ? 'bg-muted text-foreground'
-                              : 'text-muted-foreground hover:text-foreground',
-                          )}
-                          title="Preview rendered markdown"
-                        >
-                          <Eye size={11} aria-hidden />
-                          Preview
-                        </button>
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={mode === 'edit'}
-                          disabled={selected.status === 'discarded'}
-                          onClick={() => setMode('edit')}
-                          className={cn(
-                            'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs transition',
-                            mode === 'edit'
-                              ? 'bg-muted text-foreground'
-                              : 'text-muted-foreground hover:text-foreground',
-                            selected.status === 'discarded' &&
-                              'cursor-not-allowed hover:text-muted-foreground',
-                          )}
-                          title={
-                            selected.status === 'discarded'
-                              ? 'Discarded plans cannot be edited, restore first'
-                              : 'Edit markdown source'
-                          }
-                        >
-                          <Pencil size={11} aria-hidden />
-                          Edit
-                        </button>
                       </div>
-                      {selected.status !== 'discarded' ? (
-                        <button
-                          type="button"
-                          onClick={() => void handleTrigger(requestClose)}
-                          disabled={spawning}
-                          className={cn(
-                            'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium shadow-sm transition',
-                            retriggerArmed
-                              ? 'animate-pulse bg-danger text-danger-foreground hover:bg-danger/90'
-                              : 'bg-primary text-primary-foreground hover:bg-primary/90',
-                            spawning && 'cursor-not-allowed opacity-60',
-                          )}
-                          title={
-                            retriggerArmed
-                              ? 'Already consumed, click again to confirm and spawn a fresh agent'
-                              : selected.status === 'consumed' || selected.status === 'superseded'
-                                ? 'Plan already ran, click to replay (asks for confirmation)'
-                                : 'Spawn new agent to execute this plan'
-                          }
-                        >
-                          {spawning ? (
-                            <Loader2 size={12} aria-hidden className="animate-spin" />
-                          ) : retriggerArmed ? (
-                            <AlertTriangle size={12} aria-hidden />
-                          ) : selected.status === 'active' ? (
-                            <Play size={12} aria-hidden className="fill-current" />
-                          ) : (
-                            <RotateCw size={12} aria-hidden />
-                          )}
-                          {retriggerArmed
-                            ? 'Already consumed, click again to confirm'
-                            : selected.status === 'active'
-                              ? 'Start'
-                              : 'Replay'}
-                        </button>
-                      ) : null}
-                      {selected.status === 'consumed' ? (
-                        <span
-                          className="inline-flex cursor-not-allowed items-center justify-center rounded-md border border-border-soft p-1.5 text-danger/30"
-                          title="Consumed plans cannot be deleted"
-                          aria-label="Consumed plans cannot be deleted"
-                        >
-                          <Trash2 size={13} aria-hidden />
-                        </span>
-                      ) : selected.status === 'discarded' ? (
-                        <button
-                          type="button"
-                          onClick={() => handleRestore(selected)}
-                          title="Restore plan"
-                          aria-label="Restore plan"
-                          className="inline-flex items-center justify-center rounded-md border border-info/20 p-1.5 text-info transition hover:border-info/40 hover:bg-info/10"
-                        >
-                          <ArchiveRestore size={13} aria-hidden />
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleDiscard(selected)}
-                          title="Delete plan (soft delete, click restore to recover)"
-                          aria-label="Delete plan"
-                          className="inline-flex items-center justify-center rounded-md border border-danger/20 p-1.5 text-danger transition hover:border-danger/40 hover:bg-danger/10"
-                        >
-                          <Trash2 size={13} aria-hidden />
-                        </button>
-                      )}
                     </div>
+                    <div className="shrink-0 py-2">
+                      <Divider />
+                    </div>
+                    <ScrollFade
+                      className={cn(
+                        'min-h-0 flex-1',
+                        mode === 'edit' && 'rounded-md border border-border-soft p-2',
+                      )}
+                    >
+                      {mode === 'edit' ? (
+                        <Textarea
+                          autoFocus
+                          value={draft}
+                          onChange={(e) => setDraft(e.target.value)}
+                          className="h-full w-full resize-none border-0 bg-transparent p-0 font-mono text-xs shadow-none focus-visible:shadow-none focus-visible:ring-0"
+                        />
+                      ) : (
+                        <Markdown text={selected.bodyMd} className="text-xs" />
+                      )}
+                    </ScrollFade>
+                  </>
+                ) : (
+                  <div className="flex flex-1 items-center justify-center p-6">
+                    <EmptyState
+                      bordered
+                      tone="neutral"
+                      icon={ClipboardList}
+                      title="No plan selected"
+                      description="Pick a plan from the list to preview, edit, or run it."
+                    />
                   </div>
-                  <div className="shrink-0 py-2">
-                    <Divider />
-                  </div>
-                  <ScrollFade
-                    className={cn(
-                      'min-h-0 flex-1',
-                      mode === 'edit' && 'rounded-md border border-border-soft p-2',
-                    )}
-                  >
-                    {mode === 'edit' ? (
-                      <Textarea
-                        autoFocus
-                        value={draft}
-                        onChange={(e) => setDraft(e.target.value)}
-                        className="h-full w-full resize-none border-0 bg-transparent p-0 font-mono text-xs shadow-none focus-visible:shadow-none focus-visible:ring-0"
-                      />
-                    ) : (
-                      <Markdown text={selected.bodyMd} className="text-xs" />
-                    )}
-                  </ScrollFade>
-                </>
-              ) : (
-                <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
-                  No plan selected
-                </div>
-              )}
+                )}
+              </div>
             </div>
-          </div>
-        </>
-      )}
-    </StudioShell>
+          </>
+        )}
+      </div>
+    </div>
   );
 }
 

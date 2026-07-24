@@ -76,7 +76,8 @@ vi.mock('@goodboy/db', () => ({
   reconnectWorkspace: vi.fn(async () => undefined),
   touchWorkspaceLastAccessed: vi.fn(async () => undefined),
   findWorkspaceByRootPath: vi.fn(async () => null),
-  setSessionExternalTask: vi.fn(async () => undefined),
+  upsertSessionExternalTask: vi.fn(async () => undefined),
+  deleteSessionExternalTask: vi.fn(async () => undefined),
   listExternalTasksForWorkspace: vi.fn(async () => []),
   listContextSlotsForSession: vi.fn(async () => []),
   insertContextSlotHistory: vi.fn(async () => undefined),
@@ -466,7 +467,6 @@ describe('store contract', () => {
         sessionSlots: {},
         slotHistory: {},
         summarizerStatus: {},
-        sessionNextActions: {},
         budgetRules: [],
         sessionBudgets: {},
         providerSpendBreakdown: [],
@@ -529,15 +529,6 @@ describe('store contract', () => {
       });
       store.getState().dismissSystemAlert('a1');
       expect(store.getState().systemAlerts.map((a) => a.id)).toEqual(['a2']);
-    });
-
-    it('clearSessionNextActions removes the entry for sid', async () => {
-      const store = await getStore();
-      store.setState({
-        sessionNextActions: { [SESSION_ID]: [{ kind: 'create_pr' } as never] },
-      });
-      store.getState().clearSessionNextActions(SESSION_ID);
-      expect(store.getState().sessionNextActions[SESSION_ID]).toBeUndefined();
     });
   });
 

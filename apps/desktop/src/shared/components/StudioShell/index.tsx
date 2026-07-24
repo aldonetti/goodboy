@@ -34,7 +34,7 @@ export const StudioShell = ({
       className={cn(
         variant === 'slot'
           ? 'relative h-full w-full flex flex-col bg-background'
-          : 'fixed inset-0 z-50 flex flex-col bg-background',
+          : 'fixed inset-x-0 bottom-9 top-9 z-50 flex flex-col bg-background',
         closing ? 'motion-safe:animate-studio-out' : 'motion-safe:animate-studio-in',
       )}
     >
@@ -46,7 +46,9 @@ export const StudioShell = ({
           beta
           onClose={requestClose}
           closeLabel={closeLabel}
-        />
+        >
+          {headerAccessory}
+        </OverlayHeader>
       ) : (
         <header className="flex shrink-0 items-center gap-3 px-6 py-3">
           {glyph ??
@@ -70,9 +72,10 @@ export const StudioShell = ({
             type="button"
             onClick={requestClose}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-md border border-danger/40 bg-danger/10 px-3 py-1.5',
-              'text-xs font-semibold text-danger transition-colors',
-              'hover:border-danger/60 hover:bg-danger/15',
+              'inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5',
+              'text-xs font-semibold text-muted-foreground transition-colors',
+              'hover:bg-muted hover:text-foreground',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-focus-ring)]',
             )}
             aria-label={closeLabel}
           >

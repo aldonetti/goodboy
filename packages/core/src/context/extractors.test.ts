@@ -4,16 +4,21 @@ import {
   assessPlanReadiness,
   extractClusterDone,
   extractClustersFromMarker,
+  extractCommentAnalysis,
   extractCommentResolved,
   extractCommentWontfix,
   extractFilesTouched,
   extractHandoff,
   extractMarkers,
   extractPlanFromMarker,
+  extractReviewComments,
   extractScoutSplit,
+  extractStepDone,
+  isOpenQuestionAnswerText,
   isReviewThreadId,
   mergeIntoSlot,
   stripControlMarkers,
+  wrapOpenQuestionAnswers,
 } from './extractors';
 
 function fileEdit(path: string): TurnEvent {
@@ -289,6 +294,70 @@ describe('extractCommentResolved', () => {
   });
 });
 
+describe('extractCommentAnalysis', () => {
+  it('parses a valid analysis marker', () => {
+    const text =
+      'analysis complete. <<comment-analysis threadId="PRRT_9" verdict="fix" summary="the guard should move before the lookup">>';
+    expect(extractCommentAnalysis(text)).toEqual({
+      threadId: 'PRRT_9',
+      verdict: 'fix',
+      summary: 'the guard should move before the lookup',
+    });
+  });
+
+  it('rejects markers with missing attributes', () => {
+    expect(
+      extractCommentAnalysis('<<comment-analysis threadId="PRRT_1" verdict="fix">>'),
+    ).toBeNull();
+    expect(
+      extractCommentAnalysis('<<comment-analysis verdict="fix" summary="worth fixing">>'),
+    ).toBeNull();
+    expect(
+      extractCommentAnalysis('<<comment-analysis threadId="PRRT_1" summary="worth fixing">>'),
+    ).toBeNull();
+  });
+
+  it('rejects non-review thread ids', () => {
+    expect(
+      extractCommentAnalysis(
+        '<<comment-analysis threadId="PRT_1" verdict="fix" summary="worth fixing">>',
+      ),
+    ).toBeNull();
+  });
+
+  it('rejects unsupported verdicts', () => {
+    expect(
+      extractCommentAnalysis(
+        '<<comment-analysis threadId="PRRT_1" verdict="maybe" summary="uncertain">>',
+      ),
+    ).toBeNull();
+  });
+
+  it('rejects double quotes inside the summary', () => {
+    expect(
+      extractCommentAnalysis(
+        '<<comment-analysis threadId="PRRT_1" verdict="fix" summary="replace the "unsafe" cast">>',
+      ),
+    ).toBeNull();
+  });
+
+  it('returns the last well-formed marker', () => {
+    const text =
+      '<<comment-analysis threadId="PRRT_1" verdict="wontfix" summary="already covered">> <<comment-analysis threadId="PRRT_2" verdict="fix" summary="add the guard">>';
+    expect(extractCommentAnalysis(text)).toEqual({
+      threadId: 'PRRT_2',
+      verdict: 'fix',
+      summary: 'add the guard',
+    });
+  });
+
+  it('is stripped from visible text', () => {
+    const text =
+      'result\n<<comment-analysis threadId="PRRT_1" verdict="fix" summary="add the guard">>\ndone';
+    expect(stripControlMarkers(text)).toBe('result\n\ndone');
+  });
+});
+
 describe('extractCommentWontfix', () => {
   it('returns null when the marker is absent', () => {
     expect(extractCommentWontfix('this is a valid point, fixing it')).toBeNull();
@@ -357,6 +426,55 @@ describe('assessPlanReadiness', () => {
   it('does not count open-question phrases that appear inside the plan body', () => {
     const text = `<<plan>>${body}\n\nshould i clarify before step 2?<</plan>>`;
     expect(assessPlanReadiness({ planBody: body, assistantText: text }).ready).toBe(true);
+  });
+});
+
+describe('extractReviewComments', () => {
+  it('parses multiple markers in order', () => {
+    const text =
+      'first finding\n<<review-comment path="src/a.ts" line="10" body="guard the null case">>\nsecond\n<<review-comment path="src/b.ts" line="3" start_line="1" side="old" body="dead branch">>';
+    expect(extractReviewComments(text)).toEqual([
+      { path: 'src/a.ts', line: 10, startLine: null, side: 'new', body: 'guard the null case' },
+      { path: 'src/b.ts', line: 3, startLine: 1, side: 'old', body: 'dead branch' },
+    ]);
+  });
+
+  it('defaults the side to new', () => {
+    const [comment] = extractReviewComments(
+      '<<review-comment path="a.ts" line="1" body="rename this">>',
+    );
+    expect(comment?.side).toBe('new');
+  });
+
+  it('skips markers with missing or invalid attributes', () => {
+    expect(
+      extractReviewComments('<<review-comment path="a.ts" body="no line attribute">>'),
+    ).toEqual([]);
+    expect(extractReviewComments('<<review-comment path="a.ts" line="0" body="zero">>')).toEqual(
+      [],
+    );
+    expect(
+      extractReviewComments('<<review-comment path="a.ts" line="ten" body="not a number">>'),
+    ).toEqual([]);
+    expect(
+      extractReviewComments('<<review-comment path="a.ts" line="2" side="left" body="bad side">>'),
+    ).toEqual([]);
+    expect(
+      extractReviewComments('<<review-comment path="a.ts" line="2" reviewer="x" body="extra">>'),
+    ).toEqual([]);
+  });
+
+  it('skips markers whose body contains double quotes but keeps the rest', () => {
+    const text =
+      '<<review-comment path="a.ts" line="2" body="replace the "unsafe" cast">>\n<<review-comment path="b.ts" line="4" body="valid finding">>';
+    expect(extractReviewComments(text)).toEqual([
+      { path: 'b.ts', line: 4, startLine: null, side: 'new', body: 'valid finding' },
+    ]);
+  });
+
+  it('is stripped from visible text', () => {
+    const text = 'done\n<<review-comment path="a.ts" line="2" body="tighten this">>\nnext';
+    expect(stripControlMarkers(text)).toBe('done\n\nnext');
   });
 });
 
@@ -552,5 +670,102 @@ world`;
     expect(stripControlMarkers('che serve?<')).toBe('che serve?');
     expect(stripControlMarkers('che serve?</')).toBe('che serve?');
     expect(stripControlMarkers('che serve?</ctx')).toBe('che serve?');
+  });
+});
+
+describe('open-question answer markers', () => {
+  it('wraps a body between oq-answers markers', () => {
+    const wrapped = wrapOpenQuestionAnswers('Q1: yes\nQ2: no');
+    expect(wrapped).toBe('<<oq-answers>>\nQ1: yes\nQ2: no\n<</oq-answers>>');
+  });
+
+  it('detects wrapped answer text including leading whitespace', () => {
+    expect(isOpenQuestionAnswerText(wrapOpenQuestionAnswers('a'))).toBe(true);
+    expect(isOpenQuestionAnswerText('  \n<<oq-answers>>\nx\n<</oq-answers>>')).toBe(true);
+  });
+
+  it('returns false for ordinary text', () => {
+    expect(isOpenQuestionAnswerText('just a normal answer')).toBe(false);
+    expect(isOpenQuestionAnswerText('mentions <<oq-answers>> mid sentence')).toBe(false);
+  });
+});
+
+describe('extractStepDone', () => {
+  it('returns null for text without marker', () => {
+    expect(extractStepDone('no markers here')).toBeNull();
+  });
+
+  it('extracts id from a valid step-done marker', () => {
+    expect(extractStepDone('work done\n<<step-done id="agent-42">>')).toEqual({ id: 'agent-42' });
+  });
+
+  it('returns last match when multiple markers present', () => {
+    const text = '<<step-done id="first">> middle <<step-done id="second">>';
+    expect(extractStepDone(text)).toEqual({ id: 'second' });
+  });
+
+  it('ignores marker without id attribute', () => {
+    expect(extractStepDone('<<step-done foo="bar">>')).toBeNull();
+  });
+
+  it('ignores marker with empty id', () => {
+    expect(extractStepDone('<<step-done id="">> text')).toBeNull();
+  });
+
+  it('resets regex state across calls', () => {
+    extractStepDone('<<step-done id="a">>');
+    expect(extractStepDone('<<step-done id="b">>')).toEqual({ id: 'b' });
+  });
+
+  it('is stripped by stripControlMarkers (SELF_MARKER_ALT coverage)', () => {
+    const text = 'result\n<<step-done id="x">>\ndone';
+    expect(stripControlMarkers(text)).toBe('result\n\ndone');
+  });
+});
+
+describe('marker parsing, ReDoS hardening', () => {
+  it('keeps angle brackets and non-closing tags inside block content', () => {
+    const plan = extractPlanFromMarker('<<plan>># T\n\nUse a < b and </plan> inline\n<</plan>>');
+    expect(plan?.title).toBe('T');
+    expect(plan?.bodyMd).toContain('a < b');
+    expect(plan?.bodyMd).toContain('</plan>');
+  });
+
+  it('extracts clusters whose json values contain angle brackets', () => {
+    const text = '<<clusters>>[{"title":"A < B","instructions":"do <stuff>"}]<</clusters>>';
+    expect(extractClustersFromMarker(text)).toEqual([
+      { title: 'A < B', instructions: 'do <stuff>' },
+    ]);
+  });
+
+  it('strips fenced json inside scout-split content', () => {
+    const text = '<<scout-split>>```json\n[{"area":"x<y","query":"q"}]\n```<</scout-split>>';
+    expect(extractScoutSplit(text)).toEqual([{ area: 'x<y', query: 'q' }]);
+  });
+
+  it('parses questions with dashed attribute names and body angle brackets', () => {
+    const { questions } = extractMarkers(
+      '<<ctx-question data-x="1" suggestions="a|b">>Pick a < b?<</ctx-question>>',
+    );
+    expect(questions[0]?.text).toBe('Pick a < b?');
+    expect(questions[0]?.suggestedAnswers).toEqual(['a', 'b']);
+  });
+
+  it('collapses repeated leading whitespace in self-closing markers', () => {
+    const handoff = extractHandoff('<<handoff   kind="scout" reason="go">>');
+    expect(handoff).toEqual({ kind: 'scout', reason: 'go', planId: null });
+  });
+
+  it('returns fast on adversarial no-closer input (linear, not polynomial)', () => {
+    const openers = '<<plan>>' + '<<plan>>a'.repeat(60_000);
+    expect(extractPlanFromMarker(openers)).toBeNull();
+    const spaces = '<<handoff' + ' '.repeat(200_000) + 'x';
+    expect(extractHandoff(spaces)).toBeNull();
+    const handoffOpeners = '<<handoff\t!'.repeat(80_000);
+    expect(extractHandoff(handoffOpeners)).toBeNull();
+    const dashes = '<<ctx-question ' + '-'.repeat(200_000) + '="x">>body<</ctx-question>>';
+    expect(extractMarkers(dashes).questions[0]?.text).toBe('body');
+    const fences = '<<clusters>>```' + '\t'.repeat(200_000) + '<</clusters>>';
+    expect(extractClustersFromMarker(fences)).toBeNull();
   });
 });

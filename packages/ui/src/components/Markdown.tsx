@@ -144,6 +144,75 @@ function parseAlign(divider: string): ReadonlyArray<CellAlign> {
   });
 }
 
+const isTagNameStart = (ch: string | undefined): boolean =>
+  ch !== undefined && ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'));
+
+const stripHtml = (input: string): string => {
+  let out = '';
+  let i = 0;
+  let inFence = false;
+  const n = input.length;
+
+  while (i < n) {
+    const atLineStart = i === 0 || input[i - 1] === '\n';
+    if (atLineStart && input.startsWith('```', i)) {
+      const lineEnd = input.indexOf('\n', i);
+      const end = lineEnd === -1 ? n : lineEnd;
+      out += input.slice(i, end);
+      i = end;
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) {
+      out += input[i];
+      i++;
+      continue;
+    }
+
+    const ch = input[i];
+
+    if (ch === '`') {
+      const end = input.indexOf('`', i + 1);
+      if (end !== -1) {
+        out += input.slice(i, end + 1);
+        i = end + 1;
+        continue;
+      }
+    }
+
+    if (ch === '<' && input.startsWith('<!--', i)) {
+      const end = input.indexOf('-->', i + 4);
+      if (end !== -1) {
+        i = end + 3;
+        continue;
+      }
+    }
+
+    if (ch === '<' && input[i + 1] === '<') {
+      out += '<<';
+      i += 2;
+      continue;
+    }
+
+    if (ch === '<') {
+      const slashed = input[i + 1] === '/';
+      const nameStart = slashed ? input[i + 2] : input[i + 1];
+      if (isTagNameStart(nameStart)) {
+        const end = input.indexOf('>', i + 1);
+        if (end !== -1) {
+          i = end + 1;
+          continue;
+        }
+      }
+    }
+
+    out += ch;
+    i++;
+  }
+
+  return out.replace(/&nbsp;/g, ' ');
+};
+
 function parseBlocks(input: string): ReadonlyArray<Block> {
   const lines = input.replace(/\r\n/g, '\n').split('\n');
   const blocks: Block[] = [];
@@ -327,7 +396,7 @@ function renderInline(input: string, keyPrefix: string): ReactNode {
             <span
               key={nextKey()}
               className={cn(
-                'mx-0.5 inline-flex items-center gap-1 rounded px-1.5 py-0.5 align-baseline text-[0.7em] font-semibold uppercase tracking-wide',
+                'mx-0.5 inline-flex items-center gap-2 rounded px-1.5 py-0.5 align-baseline text-[0.7em] font-semibold uppercase tracking-wide',
                 style.chipClass,
               )}
             >
@@ -356,7 +425,7 @@ function renderInline(input: string, keyPrefix: string): ReactNode {
             <span
               key={nextKey()}
               className={cn(
-                'mx-0.5 inline-flex items-center gap-1 rounded px-1.5 py-0.5 align-baseline text-[0.7em] font-semibold uppercase tracking-wide',
+                'mx-0.5 inline-flex items-center gap-2 rounded px-1.5 py-0.5 align-baseline text-[0.7em] font-semibold uppercase tracking-wide',
                 style.chipClass,
               )}
             >
@@ -503,7 +572,7 @@ function renderBlock(block: Block, idx: number): ReactNode {
       };
       const Tag = `h${block.level}` as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
       return (
-        <Tag key={key} className={cn('mt-2', sizes[block.level])}>
+        <Tag key={key} className={sizes[block.level]}>
           {renderInline(block.content, key)}
         </Tag>
       );
@@ -633,9 +702,9 @@ function renderBlock(block: Block, idx: number): ReactNode {
 }
 
 export const Markdown = ({ text, className }: MarkdownProps) => {
-  const blocks = parseBlocks(text);
+  const blocks = parseBlocks(stripHtml(text));
   return (
-    <div className={cn('flex flex-col gap-2 text-base text-foreground/85', className)}>
+    <div className={cn('flex flex-col gap-2 text-sm text-foreground/85', className)}>
       {blocks.map(renderBlock)}
     </div>
   );

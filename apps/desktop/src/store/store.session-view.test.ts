@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session, SessionId, SessionStage, WorkspaceId } from '@goodboy/types';
-import type { SessionGithubState } from './store';
+import type { SessionGithubState } from './types';
 import {
   createSessionViewSlice,
   deriveSessionStage,
@@ -9,6 +9,7 @@ import {
 } from './slices/session-view';
 import type { SessionViewPrefs } from '@goodboy/types';
 import { STORAGE_PREFIXES } from '../shared/lib/storage-keys';
+import { STAGE_ORDER } from './slices/session-view/types';
 
 function sid(n: number): SessionId {
   return `session-${n}` as SessionId;
@@ -42,7 +43,7 @@ function makeSession(
 
 function makePr(
   overrides: Partial<{
-    state: 'draft' | 'open' | 'approved' | 'merged' | 'closed';
+    state: 'draft' | 'open' | 'approved' | 'queued' | 'merged' | 'closed';
     isDraft: boolean;
     reviewDecision: 'approved' | 'changes_requested' | 'review_required' | null;
   }> = {},
@@ -178,7 +179,7 @@ describe('sortAndGroupSessions, createdAt sort', () => {
 describe('sortAndGroupSessions, stage grouping', () => {
   const prefs: SessionViewPrefs = { sort: 'updatedAt', group: 'stage' };
 
-  it('produces groups in attention→running→review→building→done order', () => {
+  it('produces groups in building→running→attention→review→done order', () => {
     const sessions = [sid(1), sid(2), sid(3), sid(4), sid(5)].map((id) => makeSession(id));
     const result = sortAndGroupSessions(
       sessions,
@@ -192,7 +193,7 @@ describe('sortAndGroupSessions, stage grouping', () => {
         [sid(5)]: 'attention',
       },
     );
-    expect(keys(result)).toEqual(['attention', 'running', 'review', 'building', 'done']);
+    expect(keys(result)).toEqual(['building', 'running', 'attention', 'review', 'done']);
   });
 
   it('omits empty buckets', () => {
@@ -321,6 +322,63 @@ describe('deriveSessionStage', () => {
     const info = deriveSessionStage({ session: base(1), pr, ...signals });
     expect(info).toEqual({ stage: 'done', reason: 'PR #1 merged' });
   });
+
+  it('idle state + running standalone agent → running', () => {
+    const info = deriveSessionStage({
+      session: base(1),
+      pr: null,
+      ...signals,
+      hasRunningAgent: true,
+    });
+    expect(info.stage).toBe('running');
+  });
+
+  it('error state + running agent → stays attention (error wins)', () => {
+    const session: Session = {
+      ...base(1),
+      state: { kind: 'error', message: 'boom', failedAt: '2024-01-01T00:00:00.000Z' as never },
+    };
+    const info = deriveSessionStage({ session, pr: null, ...signals, hasRunningAgent: true });
+    expect(info.stage).toBe('attention');
+    expect(info.reason).toBe('agent errored');
+  });
+
+  it('running agent + CI failure on live PR → running (agent outranks CI attention)', () => {
+    const pr = { ...makePr(), checks: 'failure' as const };
+    const info = deriveSessionStage({ session: base(1), pr, ...signals, hasRunningAgent: true });
+    expect(info.stage).toBe('running');
+  });
+
+  it('starting state → running', () => {
+    const session: Session = {
+      ...base(1),
+      state: { kind: 'starting', startedAt: '2024-01-01T00:00:00.000Z' as never },
+    };
+    const info = deriveSessionStage({ session, pr: null, ...signals });
+    expect(info).toEqual({ stage: 'running', reason: 'agent running' });
+  });
+
+  it('running agent outranks open questions', () => {
+    const info = deriveSessionStage({
+      session: base(1),
+      pr: null,
+      hasUnread: false,
+      openQuestionCount: 4,
+      hasRunningAgent: true,
+    });
+    expect(info.stage).toBe('running');
+  });
+
+  it('running agent on a merged PR → running, not done', () => {
+    const pr = makePr({ state: 'merged' });
+    const info = deriveSessionStage({ session: base(1), pr, ...signals, hasRunningAgent: true });
+    expect(info.stage).toBe('running');
+  });
+
+  it('hasRunningAgent omitted → defaults to false (no running promotion)', () => {
+    const info = deriveSessionStage({ session: base(1), pr: null, ...signals });
+    expect(info.stage).toBe('building');
+  });
 });
 
 describe('sortAndGroupSessions, pr grouping', () => {
@@ -350,6 +408,16 @@ describe('sortAndGroupSessions, pr grouping', () => {
       githubWith([{ id: sid(1), pr: makePr({ state: 'merged' }) }]),
     );
     expect(keys(result)).toEqual(['merged']);
+  });
+
+  it('pr.state=queued → queued bucket', () => {
+    const s = makeSession(sid(1));
+    const result = sortAndGroupSessions(
+      [s],
+      prefs,
+      githubWith([{ id: sid(1), pr: makePr({ state: 'queued' }) }]),
+    );
+    expect(keys(result)).toEqual(['queued']);
   });
 
   it('pr.isDraft=true → draft bucket (before reviewDecision check)', () => {
@@ -387,15 +455,18 @@ describe('sortAndGroupSessions, pr grouping', () => {
     expect(keys(result)).toEqual(['reviewable']);
   });
 
-  it('all 6 pr buckets present → correct order', () => {
-    const sessions = [sid(1), sid(2), sid(3), sid(4), sid(5), sid(6)].map((id) => makeSession(id));
+  it('all 7 pr buckets present → correct order', () => {
+    const sessions = [sid(1), sid(2), sid(3), sid(4), sid(5), sid(6), sid(7)].map((id) =>
+      makeSession(id),
+    );
     const github = githubWith([
       { id: sid(1), pr: null },
       { id: sid(2), pr: makePr({ isDraft: true }) },
       { id: sid(3), pr: makePr({ isDraft: false, reviewDecision: 'review_required' }) },
       { id: sid(4), pr: makePr({ isDraft: false, reviewDecision: 'approved' }) },
-      { id: sid(5), pr: makePr({ state: 'closed' }) },
-      { id: sid(6), pr: makePr({ state: 'merged' }) },
+      { id: sid(5), pr: makePr({ state: 'queued' }) },
+      { id: sid(6), pr: makePr({ state: 'closed' }) },
+      { id: sid(7), pr: makePr({ state: 'merged' }) },
     ]);
     const result = sortAndGroupSessions(sessions, prefs, github);
     expect(keys(result)).toEqual([
@@ -403,6 +474,7 @@ describe('sortAndGroupSessions, pr grouping', () => {
       'draft',
       'reviewable',
       'reviewed',
+      'queued',
       'closed',
       'merged',
     ]);
@@ -710,5 +782,24 @@ describe('sortAndGroupSessions, performance', () => {
     const elapsed = performance.now() - start;
 
     expect(elapsed).toBeLessThan(3000);
+  });
+});
+
+describe('STAGE_ORDER', () => {
+  it('defines building(0) → running(1) → attention(2) → review(3) → done(4)', () => {
+    expect(STAGE_ORDER).toEqual({
+      building: 0,
+      running: 1,
+      attention: 2,
+      review: 3,
+      done: 4,
+    });
+  });
+
+  it('sorted keys produce the expected column sequence', () => {
+    const sorted = (Object.entries(STAGE_ORDER) as Array<[string, number]>)
+      .sort((a, b) => a[1] - b[1])
+      .map(([k]) => k);
+    expect(sorted).toEqual(['building', 'running', 'attention', 'review', 'done']);
   });
 });

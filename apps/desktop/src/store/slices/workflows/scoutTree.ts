@@ -1,5 +1,9 @@
 import type { Agent, AgentId, IsoDateTime, SessionId } from '@goodboy/types';
-import { extractScoutSplit, type ExtractedScoutArea } from '@goodboy/core';
+import {
+  extractScoutSplit,
+  fallbackStepOutputSummary,
+  type ExtractedScoutArea,
+} from '@goodboy/core';
 import {
   invokeAgentInsert,
   invokeAgentList,
@@ -176,6 +180,7 @@ export const fanOutScouts = async (
       name: clamped[i]!.area,
       status: 'pending',
       kind: 'scout',
+      ...(container.workflowRunId != null && { workflowRunId: container.workflowRunId }),
     });
     childIds.push(inserted.id);
   }
@@ -223,7 +228,6 @@ async function maybeSynthesizeParent(
   const child = runs.find((r) => r.id === childId);
   const parentId = child?.parentAgentId;
   if (!parentId) {
-    void get().refreshUnreadWorkspaces();
     return;
   }
 
@@ -264,6 +268,7 @@ async function settleScout(
   });
   const refreshed = await invokeAgentList(sessionId);
   set((s) => ({ sessionPhaseRuns: { ...s.sessionPhaseRuns, [sessionId]: refreshed } }));
+  void get().refreshUnreadWorkspaces();
   await maybeSynthesizeParent(set, get, sessionId, agentId);
 }
 
@@ -289,6 +294,12 @@ export const advanceScoutTree = (set: SetFn, get: GetFn) => {
       }
     }
 
-    await settleScout(set, get, sessionId, agentId, assistantText.slice(0, 2000));
+    await settleScout(
+      set,
+      get,
+      sessionId,
+      agentId,
+      fallbackStepOutputSummary({ output: assistantText }),
+    );
   };
 };

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
-import { cn } from '@goodboy/ui';
+import { Divider, cn } from '@goodboy/ui';
 import type { ProviderId } from '@goodboy/types';
 import {
   VERBOSITY_LEVELS,
@@ -23,12 +23,15 @@ import {
   modelWeight,
   modelEffortLevels,
   parseModelId,
-  subfamilyLabel,
-  subfamilyTier,
 } from '../../utils/chat-constants';
+import { MARKER_ACCENT } from '../marker-accents';
+import { FlatVariantRow } from './FlatVariantRow';
+import { PickerSection } from './PickerSection';
+import { SubfamilyVariantRow } from './SubfamilyVariantRow';
 
 const CHIP_ROW = 'flex flex-wrap gap-1 px-2.5 pb-2' as const;
 const CHIP_INACTIVE = 'text-muted-foreground hover:bg-muted hover:text-foreground' as const;
+const warningAccent = MARKER_ACCENT.warning;
 
 export type Props = {
   readonly providers: ReadonlyArray<ProviderId>;
@@ -159,7 +162,7 @@ export const ModelPicker = ({
           disabled
             ? 'cursor-not-allowed bg-subtle opacity-60'
             : isOverride
-              ? 'bg-warning/15 ring-1 ring-warning/30 hover:bg-warning/25'
+              ? cn(warningAccent.bg, warningAccent.hoverBg, 'ring-1 ring-warning/30')
               : 'bg-subtle hover:bg-muted',
         )}
       >
@@ -196,8 +199,10 @@ export const ModelPicker = ({
         >
           <div
             className={cn(
-              'mx-2 mb-1 flex items-start gap-1.5 rounded px-2 py-1 text-[10px] leading-relaxed',
-              isOverride ? 'bg-warning/10 text-warning' : 'bg-muted/40 text-muted-foreground',
+              'mx-2 mb-1 flex items-start gap-1.5 rounded px-2 py-1 text-2xs leading-relaxed',
+              isOverride
+                ? cn(warningAccent.bg, warningAccent.text)
+                : 'bg-muted/40 text-muted-foreground',
             )}
           >
             <span className="font-semibold uppercase tracking-wide">
@@ -231,24 +236,25 @@ export const ModelPicker = ({
                   if (isConnected) {
                     return CHIP_INACTIVE;
                   }
-                  return 'text-muted-foreground/35 hover:bg-muted/50';
+                  return 'cursor-not-allowed text-muted-foreground/35 opacity-60 hover:bg-muted/40';
                 })();
                 return (
                   <button
                     key={id}
                     type="button"
                     onClick={() => onSelectProvider(id)}
-                    title={isConnected ? undefined : 'not connected'}
+                    aria-disabled={!isConnected}
+                    title={isConnected ? undefined : 'not connected, click to connect'}
                     className={cn('rounded-full px-2.5 py-0.5 transition-colors', chipTone)}
                   >
                     {PROVIDER_LABEL[id]}
-                    {!isConnected && <span className="ml-0.5 text-[9px] text-warning">↗</span>}
+                    {!isConnected && <span className="ml-0.5 text-2xs text-warning">↗</span>}
                   </button>
                 );
               })}
             </div>
           </PickerSection>
-          <PickerDivider />
+          <Divider />
 
           {[...groupedModels.entries()].map(([fam, subMap]) => {
             const subKeys = [...subMap.keys()];
@@ -297,7 +303,7 @@ export const ModelPicker = ({
               </PickerSection>
             );
           })}
-          <PickerDivider />
+          <Divider />
 
           <PickerSection label="Effort" hint="How hard the model thinks before answering">
             {showEffort && effortLevels ? (
@@ -324,7 +330,7 @@ export const ModelPicker = ({
               </p>
             )}
           </PickerSection>
-          <PickerDivider />
+          <Divider />
 
           <PickerSection label="Verbosity" hint="How detailed the replies should be">
             <div className={CHIP_ROW}>
@@ -350,111 +356,3 @@ export const ModelPicker = ({
     </div>
   );
 };
-
-function PickerSection({
-  label,
-  hint,
-  children,
-}: {
-  label: string;
-  hint?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="flex flex-col">
-      <div className="flex flex-col gap-0.5 px-2.5 pb-1 pt-1.5">
-        <span className="text-2xs font-semibold uppercase tracking-wide text-muted-foreground/80">
-          {label}
-        </span>
-        {hint ? (
-          <span className="text-[10px] leading-tight text-muted-foreground/60">{hint}</span>
-        ) : null}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-function PickerDivider() {
-  return <div className="my-1 h-px bg-border-soft" aria-hidden />;
-}
-
-function SubfamilyVariantRow({
-  family,
-  subfamily,
-  ids,
-  selectedModel,
-  onSelect,
-}: {
-  family: ModelFamily;
-  subfamily: string;
-  ids: string[];
-  selectedModel: string;
-  onSelect: (id: string) => void;
-}) {
-  const tier = subfamilyTier(family, subfamily);
-  return (
-    <div className="flex items-center px-2.5 py-1.5 hover:bg-muted/60">
-      <span className={cn('flex-1 text-xs', TIER_TEXT[tier])}>
-        {subfamilyLabel(family, subfamily)}
-      </span>
-      <div className="flex flex-wrap gap-1">
-        {ids.map((id) => {
-          const selected = selectedModel === id;
-          const t = modelTier(id);
-          const chip = parseModelId(id).variantLabel;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => onSelect(id)}
-              title={id}
-              className={cn(
-                'rounded px-1.5 py-0.5 font-mono text-[10px] transition-colors',
-                selected ? cn('bg-muted font-semibold', TIER_TEXT[t]) : CHIP_INACTIVE,
-              )}
-            >
-              {chip}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function FlatVariantRow({
-  family: _family,
-  ids,
-  selectedModel,
-  onSelect,
-}: {
-  family: ModelFamily;
-  ids: string[];
-  selectedModel: string;
-  onSelect: (id: string) => void;
-}) {
-  return (
-    <div className={CHIP_ROW}>
-      {ids.map((id) => {
-        const selected = selectedModel === id;
-        const t = modelTier(id);
-        const chip = parseModelId(id).variantLabel;
-        return (
-          <button
-            key={id}
-            type="button"
-            onClick={() => onSelect(id)}
-            title={id}
-            className={cn(
-              'rounded-full px-2.5 py-0.5 text-xs transition-colors',
-              selected ? cn('bg-muted font-semibold', TIER_TEXT[t]) : CHIP_INACTIVE,
-            )}
-          >
-            {chip}
-          </button>
-        );
-      })}
-    </div>
-  );
-}

@@ -1,25 +1,48 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Divider, EmptyState, Input, SectionHeader, Textarea, cn } from '@goodboy/ui';
+import {
+  Button,
+  Divider,
+  EmptyState,
+  Input,
+  SectionHeader,
+  StatCard,
+  Textarea,
+  cn,
+} from '@goodboy/ui';
 import {
   ArrowRight,
   ExternalLink,
   GitBranch,
   Layers,
-  Loader2,
   MessagesSquare,
   MousePointerClick,
   Target,
 } from 'lucide-react';
 import type { SessionId, WorkspaceId } from '@goodboy/types';
-import { ScrollFade } from '../../../../shared/components/ScrollFade';
 import { OpenSessionButton } from '../../../../shared/components/OpenSessionButton';
+import {
+  DetailSection,
+  HeaderBand,
+  MetaItem,
+  StudioDetailLayout,
+} from '../../../../shared/components/StudioDetail';
+import { formatRelativeDuration } from '../../../../shared/utils/relativeDate';
 import { useAppStore } from '../../../../store';
 import { useToast } from '../../../../app/components/Toast';
 import { formatError, isMissingBaseRefError } from '../../../../shared/lib/errors';
 import { BaseBranchGuide } from '../../../../shared/components/BaseBranchGuide';
+import { isValidBranchSlug as validateBranchSlug } from '../../../../shared/utils/isValidBranchSlug';
+import { sanitizeBranchPrefix } from '../../../../shared/utils/sanitizeBranchPrefix';
+import { sanitizeBranchSlug } from '../../../../shared/utils/sanitizeBranchSlug';
+import { slugifyBranch } from '../../../../shared/utils/slugifyBranch';
 import { DEFAULT_BRANCH_PREFIX, settingBranchPrefix } from '../../../settings/settings';
 import { goalFromSentry } from '../goal-from-sentry';
-import { sentryFetchIssueDetail, type SentryIssue, type SentryIssueDetail } from '../client';
+import type { SentryIssue } from '../client';
+import { levelTone } from '../levelTone';
+import { SentryBreadcrumbs } from '../SentryBreadcrumbs';
+import { SentryStackTrace } from '../SentryStackTrace';
+import { useSentryIssueDetail } from '../useSentryIssueDetail';
+import { visibleSentryTags } from '../visibleSentryTags';
 
 type Props = {
   readonly issue: SentryIssue | null;
@@ -30,51 +53,14 @@ type Props = {
 
 const SLUG_MAX_LEN = 30;
 
-function slugify(input: string): string {
-  return input
-    .toLowerCase()
-    .replace(/[^a-z0-9\s-]+/g, '')
-    .trim()
-    .replace(/[\s_]+/g, '-')
-    .replace(/-+/g, '-')
-    .slice(0, SLUG_MAX_LEN)
-    .replace(/-+$/, '');
-}
+const slugify = (input: string): string => slugifyBranch({ input, maxLength: SLUG_MAX_LEN });
 
-function sanitizeSlug(input: string): string {
-  return input
-    .replace(/[^a-zA-Z0-9-]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-+/, '')
-    .slice(0, SLUG_MAX_LEN);
-}
+const sanitizeSlug = (input: string): string =>
+  sanitizeBranchSlug({ input, maxLength: SLUG_MAX_LEN });
 
-function sanitizePrefix(input: string): string {
-  return input
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, '')
-    .replace(/^-+/, '')
-    .slice(0, 16);
-}
+const sanitizePrefix = (input: string): string => sanitizeBranchPrefix({ input });
 
-function isValidBranchSlug(slug: string): boolean {
-  const s = slug.trim();
-  if (!s) {
-    return false;
-  }
-  return /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(s) && !s.includes('..');
-}
-
-const LEVEL_TONE: Record<string, string> = {
-  fatal: 'border-danger/40 bg-danger/10 text-danger',
-  error: 'border-danger/40 bg-danger/10 text-danger',
-  warning: 'border-warning/40 bg-warning/10 text-warning',
-  info: 'border-info/40 bg-info/10 text-info',
-  debug: 'border-border-soft bg-muted/40 text-muted-foreground',
-};
-
-const levelTone = (level: string | null): string =>
-  LEVEL_TONE[level?.toLowerCase() ?? ''] ?? 'border-border-soft bg-muted/40 text-muted-foreground';
+const isValidBranchSlug = (slug: string): boolean => validateBranchSlug({ slug });
 
 export const IssueDetailPanel = ({ issue, sessionId, workspaceId, onClose }: Props) => {
   const createSession = useAppStore((s) => s.createSession);
@@ -84,9 +70,14 @@ export const IssueDetailPanel = ({ issue, sessionId, workspaceId, onClose }: Pro
   const [goal, setGoal] = useState('');
   const [branchSlug, setBranchSlug] = useState('');
   const [branchPrefix, setBranchPrefix] = useState(DEFAULT_BRANCH_PREFIX);
-  const [detail, setDetail] = useState<SentryIssueDetail | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
+  const {
+    detail,
+    isLoading: detailLoading,
+    error: detailError,
+  } = useSentryIssueDetail({
+    workspaceId,
+    issueId: issue?.id ?? null,
+  });
   const [setupWorkflow, setSetupWorkflow] = useState(() => {
     try {
       return localStorage.getItem('goodboy:new-session-setup-workflow') !== '0';
@@ -106,44 +97,19 @@ export const IssueDetailPanel = ({ issue, sessionId, workspaceId, onClose }: Pro
     lastGenRef.current = initial;
     setGoal(initial);
     setBranchSlug(slugify(issue.title));
-    setDetail(null);
-    setDetailError(null);
     setError(null);
     setBusy(false);
   }, [issue]);
 
   useEffect(() => {
-    if (!issue) {
+    if (issue == null || detail == null || detail.issueId !== issue.id) {
       return;
     }
-    let cancelled = false;
-    setDetailLoading(true);
-    setDetailError(null);
-    sentryFetchIssueDetail(workspaceId, issue.id)
-      .then((d) => {
-        if (cancelled) {
-          return;
-        }
-        setDetail(d);
-        const regenerated = goalFromSentry(issue, d);
-        const prevGen = lastGenRef.current;
-        lastGenRef.current = regenerated;
-        setGoal((cur) => (cur === prevGen ? regenerated : cur));
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setDetailError(formatError(err));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setDetailLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [issue, workspaceId]);
+    const regenerated = goalFromSentry(issue, detail);
+    const previousGenerated = lastGenRef.current;
+    lastGenRef.current = regenerated;
+    setGoal((current) => (current === previousGenerated ? regenerated : current));
+  }, [detail, issue]);
 
   useEffect(() => {
     void loadSetting(settingBranchPrefix(workspaceId)).then((value) => {
@@ -210,169 +176,181 @@ export const IssueDetailPanel = ({ issue, sessionId, workspaceId, onClose }: Pro
     }
   };
 
+  const launch = (
+    <section className="flex flex-col gap-3">
+      <SectionHeader label="launch session" />
+      {sessionId ? (
+        <div className="flex items-center gap-3 rounded-lg border border-border-soft bg-muted/10 px-4 py-3.5">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-success/15">
+            <MessagesSquare size={15} className="text-success" aria-hidden />
+          </span>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span className="text-sm font-medium text-foreground">Session already launched</span>
+            <span className="truncate text-2xs text-muted-foreground">
+              A session is linked to this issue.
+            </span>
+          </div>
+          <OpenSessionButton sessionId={sessionId} onOpened={onClose} />
+        </div>
+      ) : (
+        <div className="flex flex-col gap-4 rounded-lg border border-border-soft bg-muted/10 p-4">
+          <div className="flex flex-col gap-1.5">
+            <SectionHeader
+              label="Goal"
+              icon={<Target size={13} aria-hidden className="text-primary" />}
+            />
+            <Textarea
+              value={goal}
+              onChange={(e) => setGoal(e.target.value)}
+              autoGrow
+              minRows={3}
+              maxRows={12}
+              disabled={busy}
+              aria-label="Session goal"
+            />
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <SectionHeader
+              label="Branch"
+              icon={<GitBranch size={13} aria-hidden className="text-success" />}
+            />
+            <div className="flex items-center gap-1.5">
+              <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                {(sanitizePrefix(branchPrefix) || DEFAULT_BRANCH_PREFIX) + '/'}
+              </span>
+              <Input
+                value={branchSlug}
+                onChange={(e) => setBranchSlug(sanitizeSlug(e.target.value))}
+                placeholder="branch-slug"
+                className="h-8 flex-1 font-mono text-sm"
+                disabled={busy}
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                aria-label="Branch slug"
+              />
+            </div>
+          </div>
+
+          {missingBase ? <BaseBranchGuide /> : null}
+
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={setupWorkflow}
+                onChange={(e) => onToggleSetupWorkflow(e.target.checked)}
+                className="accent-primary"
+                disabled={busy}
+              />
+              Set up workflow next
+            </label>
+            <span className="flex-1" />
+            {error && !missingBase ? <span className="text-xs text-danger">{error}</span> : null}
+            <Button
+              onClick={() => void onLaunch()}
+              disabled={!canLaunch}
+              className={busy ? 'animate-border-pulse' : undefined}
+            >
+              {busy ? (
+                'Launching…'
+              ) : (
+                <>
+                  Launch session
+                  <ArrowRight size={13} className="ml-1.5" aria-hidden />
+                </>
+              )}
+            </Button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+
+  const identifier = issue.shortId ?? issue.id;
+  const culprit = detail?.culprit ?? issue.culprit;
+  const permalink = issue.permalink;
+  const visibleTags = visibleSentryTags({ detail });
   const frames = detail?.frames ?? [];
+  const breadcrumbs = detail?.breadcrumbs ?? [];
+  const firstSeen = issue.firstSeen == null ? '' : formatRelativeDuration(issue.firstSeen);
+  const lastSeen = issue.lastSeen == null ? '' : formatRelativeDuration(issue.lastSeen);
+  const stats = [
+    ...(issue.count != null ? [{ label: 'Events', value: issue.count }] : []),
+    ...(issue.userCount != null ? [{ label: 'Users', value: String(issue.userCount) }] : []),
+    ...(firstSeen !== '' ? [{ label: 'First seen', value: `${firstSeen} ago` }] : []),
+    ...(lastSeen !== '' ? [{ label: 'Last seen', value: `${lastSeen} ago` }] : []),
+  ];
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex shrink-0 flex-col gap-2 px-8 py-4">
-        <div className="flex items-center gap-2">
-          <span
-            className={cn(
-              'shrink-0 rounded border px-1.5 py-0.5 text-2xs font-semibold uppercase tracking-wide',
-              levelTone(issue.level),
-            )}
-          >
-            {issue.level ?? 'error'}
-          </span>
-          {issue.shortId ? (
-            <span className="font-mono text-2xs tabular-nums text-muted-foreground">
-              {issue.shortId}
-            </span>
-          ) : null}
-          <span className="flex-1" />
-          {issue.permalink ? (
-            <a
-              href={issue.permalink}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-2xs text-muted-foreground transition-colors hover:text-foreground"
-            >
-              Open in Sentry <ExternalLink size={11} aria-hidden />
-            </a>
-          ) : null}
+    <StudioDetailLayout
+      header={
+        <HeaderBand
+          meta={
+            <>
+              <span
+                className={cn(
+                  'shrink-0 rounded border px-1.5 py-0.5 text-2xs font-semibold uppercase tracking-wide',
+                  levelTone({ level: issue.level }),
+                )}
+              >
+                {issue.level ?? 'error'}
+              </span>
+              <span className="font-mono text-2xs tabular-nums text-muted-foreground">
+                {identifier}
+              </span>
+            </>
+          }
+          title={detail?.title ?? issue.title}
+          subtitle={
+            culprit != null ? (
+              <span className="truncate font-mono text-2xs text-muted-foreground">{culprit}</span>
+            ) : undefined
+          }
+          actions={
+            permalink != null && permalink !== '' ? (
+              <a
+                href={permalink}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-2xs text-muted-foreground transition-colors hover:text-foreground"
+              >
+                Open in Sentry <ExternalLink size={11} aria-hidden />
+              </a>
+            ) : undefined
+          }
+        />
+      }
+      rail={
+        <>
+          {launch}
+          <Divider />
+          {visibleTags.map((tag) => (
+            <MetaItem key={tag.key} label={tag.key}>
+              {tag.value}
+            </MetaItem>
+          ))}
+          {issue.status != null ? <MetaItem label="Status">{issue.status}</MetaItem> : null}
+        </>
+      }
+    >
+      {stats.length > 0 ? (
+        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+          {stats.map((stat) => (
+            <StatCard key={stat.label} label={stat.label} value={stat.value} valueSize="lg" />
+          ))}
         </div>
-        <h2 className="text-lg font-semibold leading-snug text-foreground">{issue.title}</h2>
-        {issue.culprit ? (
-          <span className="truncate font-mono text-2xs text-muted-foreground">{issue.culprit}</span>
-        ) : null}
-      </div>
-      <Divider />
+      ) : null}
 
-      <div className="min-h-0 flex-1">
-        <ScrollFade className="mx-auto h-full max-w-3xl px-10 py-8">
-          <div className="flex flex-col gap-8">
-            <section className="flex flex-col gap-3">
-              <SectionHeader
-                label="stack trace"
-                icon={<Layers size={13} aria-hidden className="text-muted-foreground" />}
-              />
-              {detailLoading ? (
-                <div className="flex items-center gap-2 text-sm text-muted-foreground/70">
-                  <Loader2 size={13} className="animate-spin" aria-hidden /> Loading latest event…
-                </div>
-              ) : detailError ? (
-                <p className="text-sm text-danger">{detailError}</p>
-              ) : frames.length > 0 ? (
-                <pre className="overflow-x-auto rounded-lg border border-border-soft bg-subtle/40 p-3 font-mono text-2xs leading-relaxed text-muted-foreground">
-                  {frames
-                    .map(
-                      (f) =>
-                        `${f.in_app ? '› ' : '  '}${f.function ?? '?'} (${f.filename ?? '?'}${
-                          f.line_no != null ? `:${f.line_no}` : ''
-                        })`,
-                    )
-                    .join('\n')}
-                </pre>
-              ) : (
-                <p className="text-sm italic text-muted-foreground/60">No stack trace available.</p>
-              )}
-            </section>
+      <DetailSection
+        label="stack trace"
+        icon={<Layers size={13} aria-hidden className="text-muted-foreground" />}
+      >
+        <SentryStackTrace frames={frames} isLoading={detailLoading} error={detailError} />
+      </DetailSection>
 
-            <section className="flex flex-col gap-3">
-              <SectionHeader label="launch session" />
-              {sessionId ? (
-                <div className="flex items-center gap-3 rounded-lg border border-border-soft bg-muted/10 px-4 py-3.5">
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-success/15">
-                    <MessagesSquare size={15} className="text-success" aria-hidden />
-                  </span>
-                  <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="text-sm font-medium text-foreground">
-                      Session already launched
-                    </span>
-                    <span className="truncate text-2xs text-muted-foreground">
-                      A session is linked to this issue.
-                    </span>
-                  </div>
-                  <OpenSessionButton sessionId={sessionId} onOpened={onClose} />
-                </div>
-              ) : (
-                <div className="flex flex-col gap-4 rounded-lg border border-border-soft bg-muted/10 p-4">
-                  <div className="flex flex-col gap-1.5">
-                    <SectionHeader
-                      label="Goal"
-                      icon={<Target size={13} aria-hidden className="text-primary" />}
-                    />
-                    <Textarea
-                      value={goal}
-                      onChange={(e) => setGoal(e.target.value)}
-                      autoGrow
-                      minRows={3}
-                      maxRows={12}
-                      disabled={busy}
-                      aria-label="Session goal"
-                    />
-                  </div>
-
-                  <div className="flex flex-col gap-1.5">
-                    <SectionHeader
-                      label="Branch"
-                      icon={<GitBranch size={13} aria-hidden className="text-success" />}
-                    />
-                    <div className="flex items-center gap-1.5">
-                      <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                        {(sanitizePrefix(branchPrefix) || DEFAULT_BRANCH_PREFIX) + '/'}
-                      </span>
-                      <Input
-                        value={branchSlug}
-                        onChange={(e) => setBranchSlug(sanitizeSlug(e.target.value))}
-                        placeholder="branch-slug"
-                        className="h-8 flex-1 font-mono text-sm"
-                        disabled={busy}
-                        autoCapitalize="off"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        aria-label="Branch slug"
-                      />
-                    </div>
-                  </div>
-
-                  {missingBase ? <BaseBranchGuide /> : null}
-
-                  <div className="flex items-center gap-3 pt-1">
-                    <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-                      <input
-                        type="checkbox"
-                        checked={setupWorkflow}
-                        onChange={(e) => onToggleSetupWorkflow(e.target.checked)}
-                        className="accent-primary"
-                        disabled={busy}
-                      />
-                      Set up workflow next
-                    </label>
-                    <span className="flex-1" />
-                    {error && !missingBase ? (
-                      <span className="text-xs text-danger">{error}</span>
-                    ) : null}
-                    <Button onClick={() => void onLaunch()} disabled={!canLaunch}>
-                      {busy ? (
-                        <>
-                          <Loader2 size={13} className="mr-1.5 animate-spin" aria-hidden />
-                          Launching…
-                        </>
-                      ) : (
-                        <>
-                          Launch session
-                          <ArrowRight size={13} className="ml-1.5" aria-hidden />
-                        </>
-                      )}
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </section>
-          </div>
-        </ScrollFade>
-      </div>
-    </div>
+      <SentryBreadcrumbs breadcrumbs={breadcrumbs} isLoading={detailLoading} error={detailError} />
+    </StudioDetailLayout>
   );
 };

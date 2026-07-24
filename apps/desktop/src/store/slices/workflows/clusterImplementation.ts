@@ -7,15 +7,16 @@ import type {
   SessionId,
   WorkflowRunId,
 } from '@goodboy/types';
-import { extractClusterDone } from '@goodboy/core';
+import { extractClusterDone, fallbackStepOutputSummary } from '@goodboy/core';
 import {
   invokeAgentInsert,
   invokeAgentList,
   invokeAgentUpdateStatus,
 } from '../../../features/workflows/workflows';
+import { isHandsFree } from './handsFree';
 import type { GetFn, SetFn } from './types';
 
-const MAX_CONTINUE = 2;
+const MAX_CONTINUE = 1;
 
 const continueAttempts = new Map<string, number>();
 
@@ -24,6 +25,17 @@ const nowIso = (): IsoDateTime => new Date().toISOString() as IsoDateTime;
 function childrenOf(runs: ReadonlyArray<Agent>, containerId: AgentId): ReadonlyArray<Agent> {
   return runs.filter((r) => r.parentAgentId === containerId).sort((a, b) => a.ordinal - b.ordinal);
 }
+
+export const composeClusterBoundary = (childId: AgentId): string =>
+  [
+    'Execute ONLY this cluster. Do not start later clusters or work on their scope.',
+    'When every item in this cluster is fully complete, emit on its own line exactly:',
+    `<<cluster-done id="${childId}">>`,
+    'Do not emit that marker until the cluster is truly done.',
+  ].join('\n');
+
+export const clusterBoundaryMarker = (childId: AgentId): string =>
+  `<<cluster-done id="${childId}">>`;
 
 function composeClusterKickoff(
   childId: AgentId,
@@ -46,9 +58,7 @@ function composeClusterKickoff(
     '',
     cluster?.instructions ?? '',
     '',
-    'Execute ONLY this cluster. Do not start later clusters. When every item in this cluster is fully complete, emit on its own line exactly:',
-    `<<cluster-done id="${childId}">>`,
-    'Do not emit that marker until the cluster is truly done.',
+    composeClusterBoundary(childId),
   ].join('\n');
 }
 
@@ -58,12 +68,12 @@ function composeContinuePrompt(
 ): string {
   return [
     `You stopped before finishing this cluster${cluster ? ` (${cluster.title})` : ''}.`,
-    'Continue with the remaining items now. When every item is complete, emit on its own line exactly:',
-    `<<cluster-done id="${childId}">>`,
+    'Continue with the remaining items now.',
+    composeClusterBoundary(childId),
   ].join('\n');
 }
 
-function activateChild(
+function startChild(
   set: SetFn,
   get: GetFn,
   sessionId: SessionId,
@@ -71,7 +81,6 @@ function activateChild(
   content: string,
 ): void {
   set((s) => ({
-    selectedAgentId: { ...s.selectedAgentId, [sessionId]: childId },
     agentTurnState: {
       ...s.agentTurnState,
       [childId]: { kind: 'idle' as const, lastActivityAt: nowIso() },
@@ -126,16 +135,14 @@ export const fanOutClusters = async (
 
   const first = childIds[0];
   if (first) {
-    activateChild(set, get, sessionId, first, composeClusterKickoff(first, goalTitle, clusters, 0));
+    startChild(set, get, sessionId, first, composeClusterKickoff(first, goalTitle, clusters, 0));
   }
 };
 
-function findClustersPlan(
-  get: GetFn,
-  sessionId: SessionId,
-  workflowRunId: WorkflowRunId | undefined,
-) {
-  const plans = get().sessionPlans[sessionId] ?? [];
+export const selectClustersPlan = (
+  plans: ReadonlyArray<PlanWithCount>,
+  workflowRunId?: WorkflowRunId | undefined,
+): PlanWithCount | null => {
   const target = workflowRunId ?? undefined;
   for (let i = plans.length - 1; i >= 0; i--) {
     const p = plans[i];
@@ -148,6 +155,15 @@ function findClustersPlan(
     return p;
   }
   return null;
+};
+
+function findClustersPlan(
+  get: GetFn,
+  sessionId: SessionId,
+  workflowRunId: WorkflowRunId | undefined,
+) {
+  const p = selectClustersPlan(get().sessionPlans[sessionId] ?? [], workflowRunId);
+  return p?.status === 'active' ? p : null;
 }
 
 export const selectFanOutPlan = (
@@ -165,7 +181,12 @@ export const selectFanOutPlan = (
 };
 
 export const advanceClusterImplementation = (set: SetFn, get: GetFn) => {
-  return async (sessionId: SessionId, childAgentId: AgentId, assistantText: string) => {
+  return async (
+    sessionId: SessionId,
+    childAgentId: AgentId,
+    assistantText: string,
+    opts?: { readonly force?: boolean },
+  ) => {
     const runs = get().sessionPhaseRuns[sessionId] ?? [];
     const child = runs.find((r) => r.id === childAgentId);
     if (!child || !child.parentAgentId) {
@@ -180,11 +201,12 @@ export const advanceClusterImplementation = (set: SetFn, get: GetFn) => {
       childrenOf(runs, containerId).findIndex((c) => c.id === childAgentId),
     );
 
-    if (!extractClusterDone(assistantText)) {
+    if (!opts?.force && !extractClusterDone(assistantText)) {
+      const handsFree = isHandsFree(get, sessionId, child.workflowRunId);
       const attempts = continueAttempts.get(childAgentId) ?? 0;
-      if (attempts < MAX_CONTINUE) {
+      if (handsFree && attempts < MAX_CONTINUE) {
         continueAttempts.set(childAgentId, attempts + 1);
-        activateChild(
+        startChild(
           set,
           get,
           sessionId,
@@ -196,11 +218,14 @@ export const advanceClusterImplementation = (set: SetFn, get: GetFn) => {
         await invokeAgentUpdateStatus(childAgentId, { status: 'failed', completedAt: nowIso() });
         const stalled = await invokeAgentList(sessionId);
         set((s) => ({ sessionPhaseRuns: { ...s.sessionPhaseRuns, [sessionId]: stalled } }));
+        void get().refreshUnreadWorkspaces();
         void get().emitNotification(
           'error',
           'warning',
-          `cluster stalled: ${child.name}`,
-          'the implementer stopped before completing this cluster. open the agent and continue manually.',
+          `cluster paused: ${child.name}`,
+          handsFree
+            ? 'the implementer stopped before completing this cluster. open the agent and continue manually.'
+            : 'hands-free is off, so this cluster will not continue on its own. open the agent and continue manually, or enable hands-free.',
           { sessionId },
         );
       }
@@ -208,9 +233,13 @@ export const advanceClusterImplementation = (set: SetFn, get: GetFn) => {
     }
 
     continueAttempts.delete(childAgentId);
+    const outputSummary =
+      assistantText.length > 0
+        ? fallbackStepOutputSummary({ output: assistantText })
+        : 'advanced to next cluster manually';
     await invokeAgentUpdateStatus(childAgentId, {
       status: 'completed',
-      outputSummary: assistantText.slice(0, 2000),
+      outputSummary,
       completedAt: nowIso(),
     });
     let refreshed = await invokeAgentList(sessionId);
@@ -233,9 +262,10 @@ export const advanceClusterImplementation = (set: SetFn, get: GetFn) => {
       return;
     }
 
+    void get().refreshUnreadWorkspaces();
     const next = children[completedCount];
     if (next) {
-      activateChild(
+      startChild(
         set,
         get,
         sessionId,

@@ -126,4 +126,51 @@ describe('spawn-from-comment', () => {
     );
     expect(args.initialPrompt).not.toContain('thread id');
   });
+
+  it('keeps the omitted and explicit fix-mode prompts byte-identical', () => {
+    const omitted = buildCommentAgentArgs(makeComment(), PR).initialPrompt;
+    const explicit = buildCommentAgentArgs(makeComment(), PR, { mode: 'fix' }).initialPrompt;
+    expect(omitted).toBe(explicit);
+    expect(omitted).toBe(
+      [
+        'Context: PR #9108 on branch `kay/foo`.',
+        'alice left a review comment on `src/foo.ts:42`:',
+        '',
+        '> this should use a helper',
+        '',
+        'Comment URL: https://github.com/o/r/pull/9108#discussion_r1',
+      ].join('\n'),
+    );
+  });
+
+  it('keeps omitted, empty and whitespace-only hint prompts byte-identical', () => {
+    const omitted = buildCommentAgentArgs(makeComment(), PR).initialPrompt;
+    const empty = buildCommentAgentArgs(makeComment(), PR, { hint: '' }).initialPrompt;
+    const whitespace = buildCommentAgentArgs(makeComment(), PR, { hint: '  \n\t ' }).initialPrompt;
+    expect(empty).toBe(omitted);
+    expect(whitespace).toBe(omitted);
+  });
+
+  it('appends trimmed operator notes to the kickoff prompt', () => {
+    const args = buildCommentAgentArgs(makeComment(), PR, {
+      hint: '  Use the existing helper.\nAvoid schema changes.  ',
+    });
+    expect(args.initialPrompt).toContain(
+      'Comment URL: https://github.com/o/r/pull/9108#discussion_r1\n\nOperator notes:\nUse the existing helper.\nAvoid schema changes.',
+    );
+  });
+
+  it('appends the read-only analysis contract in analyze mode', () => {
+    const args = buildCommentAgentArgs(makeComment({ threadId: 'PRRT_7' }), PR, {
+      mode: 'analyze',
+    });
+    expect(args.mode).toBe('analyze');
+    expect(args.initialPrompt).toContain('do not modify or commit any file');
+    expect(args.initialPrompt).toContain(
+      '<<comment-analysis threadId="PRRT_7" verdict="fix" summary="...">>',
+    );
+    expect(args.initialPrompt).toContain(
+      'summary must be one paragraph of plain text with no double quotes',
+    );
+  });
 });

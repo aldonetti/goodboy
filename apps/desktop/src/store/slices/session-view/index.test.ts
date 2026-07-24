@@ -31,6 +31,8 @@ import type {
   WorkspaceScript,
   WorkspaceScriptId,
 } from '@goodboy/types';
+import { STORAGE_PREFIXES } from '../../../shared/lib/storage-keys';
+import { readPersistedLens } from './workSurfaceStorage';
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(async () => null),
@@ -76,7 +78,8 @@ vi.mock('@goodboy/db', () => ({
   reconnectWorkspace: vi.fn(async () => undefined),
   touchWorkspaceLastAccessed: vi.fn(async () => undefined),
   findWorkspaceByRootPath: vi.fn(async () => null),
-  setSessionExternalTask: vi.fn(async () => undefined),
+  upsertSessionExternalTask: vi.fn(async () => undefined),
+  deleteSessionExternalTask: vi.fn(async () => undefined),
   listExternalTasksForWorkspace: vi.fn(async () => []),
   listContextSlotsForSession: vi.fn(async () => []),
   insertContextSlotHistory: vi.fn(async () => undefined),
@@ -466,7 +469,6 @@ describe('store contract', () => {
         sessionSlots: {},
         slotHistory: {},
         summarizerStatus: {},
-        sessionNextActions: {},
         budgetRules: [],
         sessionBudgets: {},
         providerSpendBreakdown: [],
@@ -506,6 +508,11 @@ describe('store contract', () => {
         sessionLoading: {},
         sessionViewPrefs: {},
         terminalSessions: {},
+        activeLens: {},
+        lensHistory: {},
+        workflowExpand: {},
+        focusedPlanId: {},
+        sessionStudio: {},
       };
     }
     store.setState(resetState as never);
@@ -535,6 +542,139 @@ describe('store contract', () => {
       const store = await getStore();
       store.getState().setSessionGroup(WS_ID, 'pr');
       expect(store.getState().sessionViewPrefs[WS_ID]?.group).toBe('pr');
+    });
+
+    it('setActiveLens persists and readPersistedLens restores it', async () => {
+      const store = await getStore();
+      store.getState().setActiveLens(SESSION_ID, 'agents');
+      expect(store.getState().activeLens[SESSION_ID]).toBe('agents');
+      expect(readPersistedLens(SESSION_ID)).toBe('agents');
+    });
+
+    it('setActiveLens(null) clears the persisted lens (Overview empty-state)', async () => {
+      const store = await getStore();
+      store.getState().setActiveLens(SESSION_ID, 'agents');
+      store.getState().setActiveLens(SESSION_ID, null);
+      expect(store.getState().activeLens[SESSION_ID]).toBeNull();
+      expect(readPersistedLens(SESSION_ID)).toBeNull();
+    });
+
+    it('migrates a legacy "dashboard" persisted value to null (Overview)', async () => {
+      globalThis.localStorage.setItem(
+        `${STORAGE_PREFIXES.workSurfaceView}${SESSION_ID}`,
+        'dashboard',
+      );
+      expect(readPersistedLens(SESSION_ID)).toBeNull();
+    });
+
+    it('migrates a legacy "context" persisted value to null (Overview)', async () => {
+      globalThis.localStorage.setItem(
+        `${STORAGE_PREFIXES.workSurfaceView}${SESSION_ID}`,
+        'context',
+      );
+      expect(readPersistedLens(SESSION_ID)).toBeNull();
+    });
+
+    it('degrades an unknown persisted lens to Overview', async () => {
+      globalThis.localStorage.setItem(
+        `${STORAGE_PREFIXES.workSurfaceView}${SESSION_ID}`,
+        'removed-integration',
+      );
+      expect(readPersistedLens(SESSION_ID)).toBeNull();
+    });
+
+    it('restores a persisted integration lens', async () => {
+      const store = await getStore();
+      store.getState().setActiveLens(SESSION_ID, 'linear');
+      expect(readPersistedLens(SESSION_ID)).toBe('linear');
+    });
+
+    it('lensGo walks back and forward through visited lenses', async () => {
+      const store = await getStore();
+      store.getState().setActiveLens(SESSION_ID, 'agents');
+      store.getState().setActiveLens(SESSION_ID, 'plans');
+      store.getState().lensGo(SESSION_ID, -1);
+      expect(store.getState().activeLens[SESSION_ID]).toBe('agents');
+      store.getState().lensGo(SESSION_ID, 1);
+      expect(store.getState().activeLens[SESSION_ID]).toBe('plans');
+    });
+
+    it('lensGo clamps at history bounds', async () => {
+      const store = await getStore();
+      store.getState().setActiveLens(SESSION_ID, 'agents');
+      store.getState().lensGo(SESSION_ID, -5);
+      expect(store.getState().activeLens[SESSION_ID]).toBe('agents');
+      store.getState().lensGo(SESSION_ID, 5);
+      expect(store.getState().activeLens[SESSION_ID]).toBe('agents');
+    });
+
+    it('selecting a new lens after going back truncates the forward history', async () => {
+      const store = await getStore();
+      store.getState().setActiveLens(SESSION_ID, 'agents');
+      store.getState().setActiveLens(SESSION_ID, 'plans');
+      store.getState().lensGo(SESSION_ID, -1);
+      store.getState().setActiveLens(SESSION_ID, 'files');
+      store.getState().lensGo(SESSION_ID, 1);
+      expect(store.getState().activeLens[SESSION_ID]).toBe('files');
+    });
+
+    it('toggleWorkflowExpand flips around the supplied default and persists per run', async () => {
+      const store = await getStore();
+      store.getState().toggleWorkflowExpand(SESSION_ID, 'run-a', true);
+      expect(store.getState().workflowExpand[SESSION_ID]?.['run-a']).toBe(false);
+      store.getState().toggleWorkflowExpand(SESSION_ID, 'run-a', true);
+      expect(store.getState().workflowExpand[SESSION_ID]?.['run-a']).toBe(true);
+      store.getState().toggleWorkflowExpand(SESSION_ID, 'run-b', false);
+      expect(store.getState().workflowExpand[SESSION_ID]?.['run-b']).toBe(true);
+      expect(store.getState().workflowExpand[SESSION_ID]?.['run-a']).toBe(true);
+    });
+
+    it('setFocusedPlanId and setSessionStudio update per-session state', async () => {
+      const store = await getStore();
+      store.getState().setFocusedPlanId(SESSION_ID, PLAN_ID);
+      store.getState().setSessionStudio(SESSION_ID, { kind: 'workflow' });
+      expect(store.getState().focusedPlanId[SESSION_ID]).toBe(PLAN_ID);
+      expect(store.getState().sessionStudio[SESSION_ID]).toEqual({ kind: 'workflow' });
+    });
+
+    it('setActiveLens clears the selected agent (foreground reconciliation)', async () => {
+      const store = await getStore();
+      store.setState({ selectedAgentId: { [SESSION_ID]: AGENT_ID } } as never);
+      store.getState().setActiveLens(SESSION_ID, 'agents');
+      expect(store.getState().selectedAgentId[SESSION_ID]).toBeNull();
+    });
+
+    it('setActiveLens clears any open session studio', async () => {
+      const store = await getStore();
+      store.getState().setSessionStudio(SESSION_ID, { kind: 'workflow' });
+      store.getState().setActiveLens(SESSION_ID, 'agents');
+      expect(store.getState().sessionStudio[SESSION_ID]).toBeNull();
+    });
+
+    it('setSessionStudio(non-null) clears the selected agent', async () => {
+      const store = await getStore();
+      store.setState({ selectedAgentId: { [SESSION_ID]: AGENT_ID } } as never);
+      store.getState().setSessionStudio(SESSION_ID, { kind: 'workflow' });
+      expect(store.getState().sessionStudio[SESSION_ID]).toEqual({ kind: 'workflow' });
+      expect(store.getState().selectedAgentId[SESSION_ID]).toBeNull();
+    });
+
+    it('setSessionStudio(null) leaves the selected agent untouched', async () => {
+      const store = await getStore();
+      store.setState({ selectedAgentId: { [SESSION_ID]: AGENT_ID } } as never);
+      store.getState().setSessionStudio(SESSION_ID, null);
+      expect(store.getState().selectedAgentId[SESSION_ID]).toBe(AGENT_ID);
+    });
+
+    it('selectAgent clears any open session studio (foreground reconciliation)', async () => {
+      const store = await getStore();
+      store.setState({
+        transcripts: { [AGENT_ID]: [] },
+        sessionStudio: { [SESSION_ID]: { kind: 'workflow' } },
+      } as never);
+      await store.getState().selectAgent(SESSION_ID, AGENT_ID);
+      expect(store.getState().selectedAgentId[SESSION_ID]).toBe(AGENT_ID);
+      expect(store.getState().sessionStudio[SESSION_ID]).toBeNull();
     });
   });
 });

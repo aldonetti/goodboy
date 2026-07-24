@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { worktreeChangedFiles } from '../features/worktree/worktree';
+import {
+  agentHomeLens,
+  classifyAgent,
+  resolveRootAgent,
+  selectNonResolverStandaloneAgents,
+  type AgentKind,
+} from '../features/session/agent-kind';
 import type {
   Agent,
   ContextSlot,
@@ -12,22 +20,37 @@ import type {
   SessionStage,
   SessionStageInfo,
   SessionViewPrefs,
+  TelemetryRecord,
   WorkspaceId,
 } from '@goodboy/types';
 import type { Workspace } from '@goodboy/types';
-import {
-  useAppStore,
-  type AppState,
-  type SessionLoadingFlags,
-  type SummarizerSessionStatus,
-} from './store';
+import { useAppStore } from './store';
+import type { AppState, SessionLoadingFlags, SummarizerSessionStatus } from './types';
 import {
   deriveSessionStage,
+  isPrReviewSession,
   sortAndGroupSessions,
   type GroupedSessions,
 } from './slices/session-view';
 
 const DEFAULT_SESSION_VIEW_PREFS: SessionViewPrefs = { sort: 'updatedAt', group: 'stage' };
+const EMPTY_TELEMETRY: ReadonlyArray<TelemetryRecord> = [];
+
+export const sumSessionCost = (records: readonly TelemetryRecord[]): number => {
+  let sum = 0;
+  for (const record of records) {
+    if (record.kind === 'summarizer') {
+      continue;
+    }
+    sum += record.estimatedCostUsd;
+  }
+  return sum;
+};
+
+export const useSessionCost = (sessionId: SessionId): number => {
+  const records = useAppStore((state) => state.sessionTelemetry[sessionId] ?? EMPTY_TELEMETRY);
+  return useMemo(() => sumSessionCost(records), [records]);
+};
 
 export const useSessionViewPrefs = (workspaceId: WorkspaceId | null): SessionViewPrefs => {
   const prefs = useAppStore((s) =>
@@ -64,6 +87,11 @@ function sessionHasUnreadIn(state: AppState, sessionId: SessionId): boolean {
   return runs.some((r) => agentHasUnread(r, isCurrent && r.id === selected));
 }
 
+function sessionHasRunningAgentIn(state: AppState, sessionId: SessionId): boolean {
+  const runs = state.sessionPhaseRuns[sessionId];
+  return runs ? runs.some((r) => r.status === 'running') : false;
+}
+
 function stageInfoOf(state: AppState, session: Session): SessionStageInfo {
   const sessionId = session.id as SessionId;
   return deriveSessionStage({
@@ -71,6 +99,8 @@ function stageInfoOf(state: AppState, session: Session): SessionStageInfo {
     pr: state.sessionGithub[sessionId]?.pr ?? null,
     hasUnread: sessionHasUnreadIn(state, sessionId),
     openQuestionCount: countOpenQuestions(state, sessionId),
+    hasRunningAgent: sessionHasRunningAgentIn(state, sessionId),
+    isPrReview: isPrReviewSession({ agents: state.sessionPhaseRuns[sessionId] ?? [] }),
   });
 }
 
@@ -125,6 +155,83 @@ export const useSortedGroupedSessions = (
     selectedAgentId,
     currentSessionId,
   ]);
+};
+
+export const useStageGroupedSessions = (
+  workspaceId: WorkspaceId | null,
+  sessions: ReadonlyArray<Session>,
+): ReadonlyArray<GroupedSessions> => {
+  const prefs = useSessionViewPrefs(workspaceId);
+  const sessionGithub = useAppStore((s) => s.sessionGithub);
+  const sessionOpenQuestions = useAppStore((s) => s.sessionOpenQuestions);
+  const sessionPhaseRuns = useAppStore((s) => s.sessionPhaseRuns);
+  const selectedAgentId = useAppStore((s) => s.selectedAgentId);
+  const currentSessionId = useAppStore((s) => s.currentSessionId);
+  return useMemo(() => {
+    const partial = {
+      sessionGithub,
+      sessionOpenQuestions,
+      sessionPhaseRuns,
+      selectedAgentId,
+      currentSessionId,
+    };
+    const stages: Record<SessionId, SessionStage> = {};
+    for (const session of sessions) {
+      stages[session.id as SessionId] = stageInfoOf(partial as AppState, session).stage;
+    }
+    return sortAndGroupSessions(
+      sessions,
+      { sort: prefs.sort, group: 'stage' },
+      sessionGithub,
+      stages,
+    );
+  }, [
+    sessions,
+    prefs.sort,
+    sessionGithub,
+    sessionOpenQuestions,
+    sessionPhaseRuns,
+    selectedAgentId,
+    currentSessionId,
+  ]);
+};
+
+export type WorkspaceRollup = {
+  readonly attentionCount: number;
+  readonly runningCount: number;
+  readonly todaySpend: number;
+};
+
+export const useWorkspaceRollup = (
+  workspaceId: WorkspaceId | null,
+  sessions: ReadonlyArray<Session>,
+): WorkspaceRollup => {
+  const groups = useStageGroupedSessions(workspaceId, sessions);
+  const sessionTelemetry = useAppStore((s) => s.sessionTelemetry);
+  return useMemo(() => {
+    const countOf = (key: string) => groups.find((g) => g.key === key)?.sessions.length ?? 0;
+    const startOfDay = new Date();
+    startOfDay.setHours(0, 0, 0, 0);
+    const cutoff = startOfDay.toISOString();
+    let todaySpend = 0;
+    for (const session of sessions) {
+      const recs = sessionTelemetry[session.id as SessionId];
+      if (!recs) {
+        continue;
+      }
+      for (const rec of recs) {
+        if (rec.kind === 'summarizer' || rec.recordedAt < cutoff) {
+          continue;
+        }
+        todaySpend += rec.estimatedCostUsd;
+      }
+    }
+    return {
+      attentionCount: countOf('attention'),
+      runningCount: countOf('running'),
+      todaySpend,
+    };
+  }, [groups, sessionTelemetry, sessions]);
 };
 
 const NO_LOADING: SessionLoadingFlags = {
@@ -230,7 +337,7 @@ const EMPTY_PLANS: ReadonlyArray<PlanWithCount> = [];
 export const useSessionPlans = (sessionId: SessionId | null): ReadonlyArray<PlanWithCount> =>
   useAppStore((s) => (sessionId ? (s.sessionPlans[sessionId] ?? EMPTY_PLANS) : EMPTY_PLANS));
 
-type FilesTouched = {
+export type FilesTouched = {
   readonly paths: ReadonlyArray<string>;
   readonly count: number;
   readonly additions: number;
@@ -310,6 +417,9 @@ export const agentHasUnread = (agent: Agent, isCurrentlyViewed: boolean): boolea
   if (isCurrentlyViewed) {
     return false;
   }
+  if (agent.status === 'skipped') {
+    return false;
+  }
   if (!agent.lastFinishedAt) {
     return false;
   }
@@ -317,6 +427,64 @@ export const agentHasUnread = (agent: Agent, isCurrentlyViewed: boolean): boolea
     return true;
   }
   return agent.lastFinishedAt > agent.lastViewedAt;
+};
+
+const EMPTY_AGENTS: ReadonlyArray<Agent> = [];
+
+const useSessionAgentKindOverrides = (sessionId: SessionId): Readonly<Record<string, AgentKind>> =>
+  useAppStore(
+    useShallow((state) => {
+      const overrides: Record<string, AgentKind> = {};
+      for (const agent of state.sessionPhaseRuns[sessionId] ?? EMPTY_AGENTS) {
+        const override = state.agentKindOverride[agent.id];
+        if (override != null) {
+          overrides[agent.id] = override;
+        }
+      }
+      return overrides;
+    }),
+  );
+
+export const useNonResolverStandaloneAgents = (sessionId: SessionId): ReadonlyArray<Agent> => {
+  const phaseRuns = useAppStore((s) => s.sessionPhaseRuns[sessionId] ?? EMPTY_AGENTS);
+  const agentKindOverride = useSessionAgentKindOverrides(sessionId);
+  return useMemo(
+    () => selectNonResolverStandaloneAgents(phaseRuns, agentKindOverride),
+    [phaseRuns, agentKindOverride],
+  );
+};
+
+export type SessionUnreadLens = 'agents' | 'resolve' | 'workflows' | null;
+
+export const useSessionUnreadLens = (sessionId: SessionId): SessionUnreadLens => {
+  const phaseRuns = useAppStore((s) => s.sessionPhaseRuns[sessionId] ?? EMPTY_AGENTS);
+  const selectedAgentId = useAppStore((s) => s.selectedAgentId[sessionId] ?? null);
+  const isCurrentSession = useAppStore((s) => s.currentSessionId === sessionId);
+  const agentKindOverride = useSessionAgentKindOverrides(sessionId);
+  return useMemo(() => {
+    let unreadAgent: Agent | null = null;
+    for (const agent of phaseRuns) {
+      if (!agentHasUnread(agent, isCurrentSession && agent.id === selectedAgentId)) {
+        continue;
+      }
+      if (
+        unreadAgent != null &&
+        (agent.lastFinishedAt ?? '') <= (unreadAgent.lastFinishedAt ?? '')
+      ) {
+        continue;
+      }
+      unreadAgent = agent;
+    }
+    if (unreadAgent == null) {
+      return null;
+    }
+    const rootAgent = resolveRootAgent({ agents: phaseRuns, agentId: unreadAgent.id });
+    if (rootAgent == null) {
+      return null;
+    }
+    const kind = classifyAgent(rootAgent, agentKindOverride[rootAgent.id] ?? null);
+    return agentHomeLens(rootAgent, kind);
+  }, [phaseRuns, selectedAgentId, isCurrentSession, agentKindOverride]);
 };
 
 export const useSessionHasUnread = (sessionId: SessionId | null): boolean => {

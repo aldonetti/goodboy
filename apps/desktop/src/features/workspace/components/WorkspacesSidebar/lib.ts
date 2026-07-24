@@ -1,9 +1,6 @@
 import type { Agent, Workflow } from '@goodboy/types';
 import { WORKFLOW_LIBRARY } from '@goodboy/core';
 
-export const FOOTER_ICON_BTN =
-  'flex items-center justify-center rounded p-1.5 text-muted-foreground transition-colors hover:text-foreground hover:bg-muted/50' as const;
-
 export function workflowKindName(workflow: Workflow): string {
   const raw = workflow.name.trim();
   if (!raw) {
@@ -16,15 +13,16 @@ export function workflowKindName(workflow: Workflow): string {
 export const pluralize = (count: number, singular: string) =>
   `${count} ${singular}${count === 1 ? '' : 's'}`;
 
-export type WorkflowBlockReason = 'questions' | 'summarizer';
+export type WorkflowBlockReason = 'questions' | 'summarizer' | 'failed-step';
 
-export type ResolverState = 'awaiting' | 'committed' | 'wontfix';
+export type ResolverState = 'awaiting' | 'committed' | 'wontfix' | 'analyzed';
 export type ResolverStatus =
   | 'running'
   | 'failed'
   | 'pending'
   | 'resolved'
   | 'committed'
+  | 'analyzed'
   | 'wontfix'
   | 'awaiting'
   | 'done';
@@ -50,6 +48,9 @@ export function resolverStatus(
   }
   if (state === 'committed' || (tid != null && pendingThreadIds.has(tid))) {
     return 'committed';
+  }
+  if (state === 'analyzed') {
+    return 'analyzed';
   }
   if (state === 'wontfix') {
     return 'wontfix';

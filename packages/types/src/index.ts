@@ -44,7 +44,15 @@ export type {
   WorkspaceIntegrationProvider,
   WorkspaceScript,
 } from './workspace';
-export type { AttachmentInput, Message, MessageAttachment, MessageRole } from './message';
+export type {
+  AttachmentInput,
+  GoalAttachment,
+  GoalAttachmentOwner,
+  GoalAttachmentOwnerType,
+  Message,
+  MessageAttachment,
+  MessageRole,
+} from './message';
 export type { ProviderName, ProviderRun, ProviderRunStatus } from './provider';
 export type {
   DetectResult,
@@ -67,7 +75,7 @@ export type {
   ProviderId,
   ProviderRegistryCapabilities,
 } from './provider-registry';
-export { PROVIDER_API_KEY_ENV } from './provider-registry';
+export { PROVIDER_API_KEY_ENV, PROVIDER_IDS } from './provider-registry';
 export type { ProviderCredential } from './provider-credential';
 export { CLI_CREDENTIAL } from './provider-credential';
 export type {
@@ -101,15 +109,17 @@ export type {
   ParallelGroup,
   Step,
   StepDef,
-  StepTransition,
   Workflow,
 } from './workflow';
 export type {
+  AuxTaskId,
   GlobalSettings,
   OverrideSettings,
   ProviderBindings,
   ResolvedSettings,
   SettingsScope,
+  TaskModelPreference,
+  TaskModelPreferences,
   VerbosityLevel,
 } from './settings';
 export type { BranchCommit, DiffView, WorktreeDiffScope, WorktreeStatus } from './worktree';
@@ -138,6 +148,7 @@ export type {
   PermissionRulePattern,
   PermissionRuleScope,
 } from './permission';
+export { CLAUDE_PERMISSION_MODES } from './permission';
 export type {
   DiffComment,
   DiffCommentAnchor,
@@ -170,12 +181,14 @@ export type {
   GhTokenMode,
   GhTokenStatus,
   GithubPrCacheEntry,
+  GithubIssue,
   LinkedIssue,
   PendingResolution,
   PrCheckConclusion,
   PrCheckRun,
   PrComment,
   PrDetail,
+  PrMergeMethod,
   PrReview,
   PrReviewRequest,
   PrReviewState,
@@ -184,3 +197,10 @@ export type {
   PullRequestState,
   PullRequestStateKind,
 } from './github';
+export type { ReviewablePr, ReviewablePrProvider } from './review-pr';
+export type {
+  PrReviewDraft,
+  ReviewDraftOrigin,
+  ReviewDraftSide,
+  ReviewDraftStatus,
+} from './review-draft';

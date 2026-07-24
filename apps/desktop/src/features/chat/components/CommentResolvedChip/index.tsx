@@ -1,12 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CheckCheck, Clock, GitCommit, Loader2, Upload, X } from 'lucide-react';
+import { ArrowUpRight, CheckCheck, Clock, GitCommit, Upload, X } from 'lucide-react';
+import { cn } from '@goodboy/ui';
 import { extractCommentResolved, isReviewThreadId } from '@goodboy/core';
-import type { SessionId } from '@goodboy/types';
+import type { AgentId, SessionId } from '@goodboy/types';
 import { useAppStore } from '../../../../store';
+import { commentChipDismissal } from '../../../../shared/utils/commentChipDismissal';
+import { MARKER_ACCENT } from '../marker-accents';
+import { TranscriptShell } from '../TranscriptShell';
+
+const infoAccent = MARKER_ACCENT.info;
+const successAccent = MARKER_ACCENT.success;
 
 type Props = {
   readonly assistantText: string;
   readonly sessionId: SessionId;
+  readonly agentId?: AgentId | null;
 };
 
 type ChipState =
@@ -15,28 +23,7 @@ type ChipState =
   | { kind: 'resolved' }
   | { kind: 'dismissed' };
 
-const DISMISS_PREFIX = 'goodboy:comment-dismissed:';
-
-function readDismissed(threadId: string | undefined): boolean {
-  if (!threadId) {
-    return false;
-  }
-  try {
-    return localStorage.getItem(DISMISS_PREFIX + threadId) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function persistDismissed(threadId: string) {
-  try {
-    localStorage.setItem(DISMISS_PREFIX + threadId, '1');
-  } catch {
-    void 0;
-  }
-}
-
-export const CommentResolvedChip = ({ assistantText, sessionId }: Props) => {
+export const CommentResolvedChip = ({ assistantText, sessionId, agentId = null }: Props) => {
   const marker = useMemo(() => extractCommentResolved(assistantText), [assistantText]);
   const threadId = marker?.threadId;
 
@@ -44,6 +31,8 @@ export const CommentResolvedChip = ({ assistantText, sessionId }: Props) => {
   const dequeueResolution = useAppStore((s) => s.dequeueResolution);
   const resolveGithubThread = useAppStore((s) => s.resolveGithubThread);
   const loadPendingResolutions = useAppStore((s) => s.loadPendingResolutions);
+  const setActiveLens = useAppStore((s) => s.setActiveLens);
+  const selectAgent = useAppStore((s) => s.selectAgent);
 
   const prNumber = useAppStore((s) => s.sessionGithub[sessionId]?.pr?.number ?? null);
   const resolvedOnGithub = useAppStore((s) =>
@@ -60,7 +49,9 @@ export const CommentResolvedChip = ({ assistantText, sessionId }: Props) => {
   );
 
   const [state, setState] = useState<ChipState>(() =>
-    readDismissed(threadId) ? { kind: 'dismissed' } : { kind: 'idle' },
+    threadId != null && commentChipDismissal.read({ threadId })
+      ? { kind: 'dismissed' }
+      : { kind: 'idle' },
   );
 
   useEffect(() => {
@@ -75,13 +66,17 @@ export const CommentResolvedChip = ({ assistantText, sessionId }: Props) => {
 
   if (state.kind === 'resolved' || resolvedOnGithub) {
     return (
-      <div className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-success/40 bg-success/10 px-2.5 py-1 text-[11px] font-medium text-success">
+      <TranscriptShell
+        tone="success"
+        variant="pill"
+        className={`mt-2 inline-flex items-center gap-1.5 text-xs font-medium ${successAccent.text}`}
+      >
         <CheckCheck size={11} aria-hidden />
         <span>conversation resolved</span>
         <span className="text-muted-foreground/70">·</span>
         <GitCommit size={10} aria-hidden className="text-muted-foreground/80" />
         <span className="font-mono text-muted-foreground/80">{shaShort}</span>
-      </div>
+      </TranscriptShell>
     );
   }
 
@@ -118,26 +113,39 @@ export const CommentResolvedChip = ({ assistantText, sessionId }: Props) => {
 
   if (queued) {
     return (
-      <div className="mt-2 flex flex-wrap items-center gap-1.5 rounded-md border border-info/30 bg-info/5 px-2.5 py-1.5 text-[11px]">
-        <Clock size={12} aria-hidden className="text-info" />
+      <TranscriptShell
+        tone="info"
+        variant="boxed"
+        className="mt-2 flex flex-wrap items-center gap-1.5 text-xs"
+      >
+        <Clock size={12} aria-hidden className={infoAccent.icon} />
         <span className="font-medium text-foreground">solved locally · pending push</span>
-        <span className="inline-flex items-center gap-1 rounded bg-background/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+        <span className="inline-flex items-center gap-1 rounded bg-background/60 px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
           <GitCommit size={9} aria-hidden />
           {shaShort}
         </span>
-        <span className="text-muted-foreground/80">
-          publish from "Push &amp; resolve" in context
-        </span>
+        <span className="text-muted-foreground/80">publish from the Resolve lens</span>
         <div className="ml-auto flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setActiveLens(sessionId, 'resolve')}
+            title="open the Resolve lens to publish queued comments"
+            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-2xs font-medium text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
+          >
+            Go to Resolve
+            <ArrowUpRight size={10} aria-hidden />
+          </button>
           <button
             type="button"
             onClick={() => void pushNow()}
             disabled={busy}
             title="push and resolve this one now"
-            className="inline-flex items-center gap-1 rounded-full bg-info px-2 py-0.5 text-[10px] font-semibold text-info-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+            className={cn(
+              'relative inline-flex items-center gap-1 rounded-full bg-info px-2 py-0.5 text-2xs font-semibold text-info-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60',
+              busy && 'animate-border-pulse',
+            )}
           >
-            {busy ? <Loader2 size={9} aria-hidden className="animate-spin" /> : null}
-            Push now
+            {busy ? 'Pushing…' : 'Push now'}
           </button>
           <button
             type="button"
@@ -150,15 +158,19 @@ export const CommentResolvedChip = ({ assistantText, sessionId }: Props) => {
             <X size={10} aria-hidden />
           </button>
         </div>
-      </div>
+      </TranscriptShell>
     );
   }
 
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-1.5 rounded-md border border-success/30 bg-success/5 px-2.5 py-1.5 text-[11px]">
-      <CheckCheck size={12} aria-hidden className="text-success" />
+    <TranscriptShell
+      tone="success"
+      variant="boxed"
+      className="mt-2 flex flex-wrap items-center gap-1.5 text-xs"
+    >
+      <CheckCheck size={12} aria-hidden className={successAccent.icon} />
       <span className="font-medium text-foreground">fix committed locally</span>
-      <span className="inline-flex items-center gap-1 rounded bg-background/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+      <span className="inline-flex items-center gap-1 rounded bg-background/60 px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
         <GitCommit size={9} aria-hidden />
         {shaShort}
       </span>
@@ -170,7 +182,7 @@ export const CommentResolvedChip = ({ assistantText, sessionId }: Props) => {
           data-testid="comment-resolved-queue"
           aria-label="mark solved, push later"
           title="mark solved and batch it for a single push later"
-          className="inline-flex items-center gap-1 rounded-full bg-success px-2 py-0.5 text-[10px] font-semibold text-success-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+          className="inline-flex items-center gap-1 rounded-full bg-success px-2 py-0.5 text-2xs font-semibold text-success-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
         >
           <Clock size={9} aria-hidden />
           Mark solved (push later)
@@ -182,19 +194,36 @@ export const CommentResolvedChip = ({ assistantText, sessionId }: Props) => {
           data-testid="comment-resolved-confirm"
           aria-label="push and mark as solved now"
           title="push and resolve this thread immediately"
-          className="inline-flex items-center gap-1 rounded-full border border-info/40 px-2 py-0.5 text-[10px] font-semibold text-info transition-colors hover:bg-info/10 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {busy ? (
-            <Loader2 size={9} aria-hidden className="animate-spin" />
-          ) : (
-            <Upload size={9} aria-hidden />
+          className={cn(
+            'relative inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs font-semibold transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-60',
+            infoAccent.border,
+            infoAccent.text,
+            busy && 'animate-border-pulse',
           )}
-          Push &amp; mark now
+        >
+          <Upload size={9} aria-hidden />
+          {busy ? 'Pushing…' : 'Push & mark now'}
         </button>
         <button
           type="button"
           onClick={() => {
-            persistDismissed(marker.threadId);
+            if (agentId === null) {
+              return;
+            }
+            void selectAgent(sessionId, agentId).then(() => {
+              window.dispatchEvent(new CustomEvent('goodboy:focus-composer'));
+            });
+          }}
+          disabled={busy || agentId === null}
+          data-testid="comment-resolved-continue"
+          className="inline-flex items-center rounded-full px-2 py-0.5 text-2xs font-medium text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          Continue working
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            commentChipDismissal.persist({ threadId: marker.threadId });
             setState({ kind: 'dismissed' });
           }}
           disabled={busy}
@@ -205,6 +234,6 @@ export const CommentResolvedChip = ({ assistantText, sessionId }: Props) => {
           <X size={10} aria-hidden />
         </button>
       </div>
-    </div>
+    </TranscriptShell>
   );
 };

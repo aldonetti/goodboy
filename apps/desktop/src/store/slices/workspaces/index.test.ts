@@ -16,6 +16,7 @@ import type {
   PlanWithCount,
   ProviderRunId,
   Session,
+  SessionExternalTask,
   SessionId,
   Skill,
   SkillId,
@@ -76,7 +77,8 @@ vi.mock('@goodboy/db', () => ({
   reconnectWorkspace: vi.fn(async () => undefined),
   touchWorkspaceLastAccessed: vi.fn(async () => undefined),
   findWorkspaceByRootPath: vi.fn(async () => null),
-  setSessionExternalTask: vi.fn(async () => undefined),
+  upsertSessionExternalTask: vi.fn(async () => undefined),
+  deleteSessionExternalTask: vi.fn(async () => undefined),
   listExternalTasksForWorkspace: vi.fn(async () => []),
   listContextSlotsForSession: vi.fn(async () => []),
   insertContextSlotHistory: vi.fn(async () => undefined),
@@ -392,6 +394,17 @@ function buildSession(overrides: Partial<Session> = {}): Session {
   };
 }
 
+function buildWorktree(sessionId: SessionId, worktreePath: string, branch: string) {
+  return {
+    id: `wt_${sessionId}`,
+    sessionId,
+    worktreePath,
+    branch,
+    parallelIndex: 0,
+    createdAt: Date.now(),
+  };
+}
+
 function buildAgent(overrides: Partial<Agent> & Pick<Agent, 'id'>): Agent {
   return {
     sessionId: SESSION_ID,
@@ -473,7 +486,6 @@ describe('store contract', () => {
         sessionSlots: {},
         slotHistory: {},
         summarizerStatus: {},
-        sessionNextActions: {},
         budgetRules: [],
         sessionBudgets: {},
         providerSpendBreakdown: [],
@@ -610,6 +622,45 @@ describe('store contract', () => {
       });
     });
 
+    it('loads every external task grouped by session', async () => {
+      const store = await getStore();
+      const db = await import('@goodboy/db');
+      const tasks: ReadonlyArray<SessionExternalTask> = [
+        {
+          sessionId: SESSION_ID,
+          provider: 'linear',
+          externalId: 'linear-1',
+          identifier: 'GB-1',
+          url: 'https://linear.app/acme/issue/GB-1',
+          title: 'Linear task',
+          createdAt: NOW,
+        },
+        {
+          sessionId: SESSION_ID,
+          provider: 'sentry',
+          externalId: 'sentry-2',
+          identifier: 'GOODBOY-2',
+          url: 'https://sentry.io/organizations/acme/issues/2/',
+          title: 'Sentry task',
+          createdAt: NOW,
+        },
+      ];
+      vi.mocked(db.listSessionsForWorkspace).mockResolvedValueOnce([
+        buildSession(),
+        buildSession({ id: SESSION_ID_2 }),
+      ]);
+      vi.mocked(db.listExternalTasksForWorkspace).mockResolvedValueOnce(tasks);
+      store.setState({ workspaces: [buildWorkspace()] });
+
+      await store.getState().setCurrentWorkspace(WS_ID);
+
+      expect(db.listExternalTasksForWorkspace).toHaveBeenCalledWith({
+        db: expect.anything(),
+        workspaceId: WS_ID,
+      });
+      expect(store.getState().sessionExternalTasks[SESSION_ID]).toEqual(tasks);
+    });
+
     it('setCurrentWorkspace(null) clears the active workspace and resets workspaceSummary etc.', async () => {
       const store = await getStore();
       store.setState({
@@ -621,6 +672,61 @@ describe('store contract', () => {
       const s = store.getState();
       expect(s.currentWorkspaceId).toBeNull();
       expect(s.providerSpendBreakdown).toEqual([]);
+    });
+
+    describe('boardReady flag', () => {
+      it('sets boardReady=false before sessions load on workspace switch', async () => {
+        const store = await getStore();
+        store.setState({ workspaces: [buildWorkspace()], boardReady: true } as never);
+
+        const promise = store.getState().setCurrentWorkspace(WS_ID);
+        await Promise.resolve();
+
+        expect(store.getState().boardReady).toBe(false);
+        await promise;
+      });
+
+      it('releases boardReady=true for a workspace with no session branches', async () => {
+        const store = await getStore();
+        const db = await import('@goodboy/db');
+        vi.mocked(db.listSessionsForWorkspace).mockResolvedValueOnce([
+          buildSession(),
+          buildSession({ id: SESSION_ID_2 }),
+        ]);
+        vi.mocked(db.listWorktreesForSessions).mockResolvedValueOnce(new Map());
+
+        store.setState({ workspaces: [buildWorkspace()] });
+        await store.getState().setCurrentWorkspace(WS_ID);
+
+        expect(store.getState().boardReady).toBe(true);
+      });
+
+      it('does NOT release boardReady=true when sessions have branches (delegated to sweepGithub)', async () => {
+        const store = await getStore();
+        const db = await import('@goodboy/db');
+        vi.mocked(db.listSessionsForWorkspace).mockResolvedValueOnce([
+          buildSession(),
+          buildSession({ id: SESSION_ID_2 }),
+        ]);
+        vi.mocked(db.listWorktreesForSessions).mockResolvedValueOnce(
+          new Map([
+            [SESSION_ID, [buildWorktree(SESSION_ID, '/tmp/wt', 'feat/foo')]],
+            [SESSION_ID_2, [buildWorktree(SESSION_ID_2, '/tmp/wt2', 'feat/bar')]],
+          ]),
+        );
+
+        store.setState({ workspaces: [buildWorkspace()] });
+        await store.getState().setCurrentWorkspace(WS_ID);
+
+        expect(store.getState().boardReady).toBe(false);
+      });
+
+      it('boardReady stays false when workspace null (no id branch)', async () => {
+        const store = await getStore();
+        store.setState({ boardReady: true } as never);
+        await store.getState().setCurrentWorkspace(null);
+        expect(store.getState().boardReady).toBe(false);
+      });
     });
   });
 });

@@ -10,16 +10,17 @@ import {
   AgentMetricsBlock,
   type AgentAggregate,
 } from '../../../../../features/session/components/AgentMetricsBlock';
-import { ProviderGlyph } from './ProviderGlyph';
-import { ContextWindowBar } from './ContextWindowBar';
+import { ProviderIcon } from '../../../../../features/providers/components/ProviderIcon';
+import { ContextWindowBar, type ProviderContextUsage } from './ContextWindowBar';
 import { AgentLifetime } from './AgentLifetime';
 
-type AgentRowProps = {
+type Props = {
   readonly run: Agent;
   readonly kind: AgentKind;
   readonly index: number;
   readonly telemetry: TelemetryRecord | null;
   readonly aggregate: AgentAggregate | null;
+  readonly contextUsage: ReadonlyArray<ProviderContextUsage>;
   readonly turns: number;
   readonly turnsLoading: boolean;
   readonly isSelected: boolean;
@@ -32,12 +33,13 @@ type AgentRowProps = {
   readonly onDelete: () => void;
 };
 
-export function AgentRow({
+export const AgentRow = ({
   run,
   kind,
   index,
   telemetry,
   aggregate,
+  contextUsage,
   turns,
   turnsLoading,
   isSelected,
@@ -48,7 +50,7 @@ export function AgentRow({
   onRenameCommit,
   onRenameCancel,
   onDelete,
-}: AgentRowProps) {
+}: Props) => {
   const total = telemetry ? telemetry.inputTokens + telemetry.outputTokens : null;
   const titleParts = [
     `agent ${run.ordinal + 1}`,
@@ -138,9 +140,10 @@ export function AgentRow({
         ) : (
           <span
             className={cn(
-              'line-clamp-1 flex-1 text-left text-2xs font-medium',
+              'min-w-0 flex-1 truncate text-left text-2xs font-medium',
               isSelected ? 'text-foreground' : 'text-muted-foreground',
             )}
+            title={run.name}
           >
             {run.name}
           </span>
@@ -170,7 +173,7 @@ export function AgentRow({
             </div>
           ) : (
             <div className="flex shrink-0 items-center gap-1.5">
-              <ProviderGlyph provider={telemetry?.provider} />
+              <ProviderIcon provider={telemetry?.provider} variant="glyph" />
               <span className="text-2xs text-muted-foreground/70 group-hover:hidden">
                 <AgentLifetime run={run} />
               </span>
@@ -205,10 +208,10 @@ export function AgentRow({
               turnsLoading={turnsLoading}
               variant="adhoc"
             />
-            <ContextWindowBar telemetry={telemetry} aggregate={aggregate} />
+            <ContextWindowBar usage={contextUsage} />
           </div>
         </div>
       </div>
     </li>
   );
-}
+};

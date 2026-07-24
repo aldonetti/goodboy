@@ -5,9 +5,17 @@ import {
   collapse,
   finish,
   reopen,
+  type OnboardingGroup,
   type OnboardingStepId,
 } from '../onboarding-store';
 import { useOnboardingProgress, type OnboardingProgress } from '../hooks/useOnboardingProgress';
+
+const GROUP_LABEL: Record<OnboardingGroup, string> = {
+  setup: 'Setup',
+  build: 'First steps',
+};
+
+const GROUP_ORDER: ReadonlyArray<OnboardingGroup> = ['setup', 'build'];
 
 export const OnboardingCard = () => {
   const progress = useOnboardingProgress();
@@ -20,7 +28,7 @@ export const OnboardingCard = () => {
   }
 
   return (
-    <div className="pointer-events-none absolute right-4 top-[calc(var(--chat-header-h)+1.5rem)] z-20">
+    <div className="pointer-events-none absolute bottom-4 right-4 z-20">
       <div className="pointer-events-auto flex w-full max-w-xs flex-col gap-2 rounded-[6px] border border-border-soft bg-elevated/80 p-3 shadow-md backdrop-blur-sm">
         {progress.isDone ? <CompletedBody /> : <ChecklistBody progress={progress} />}
       </div>
@@ -32,30 +40,43 @@ function ChecklistBody({ progress }: { progress: OnboardingProgress }) {
   return (
     <>
       <div className="flex items-center justify-between">
-        <span className="text-2xs font-semibold uppercase tracking-[0.08em] text-foreground">
-          Goodboy setup
-        </span>
+        <span className="text-xs font-semibold tracking-tight text-foreground">Goodboy setup</span>
         <button
           type="button"
           onClick={() => collapse()}
           title="hide, reopen from the sidebar"
           aria-label="hide onboarding checklist"
-          className="rounded-sm p-0.5 text-muted-foreground/70 transition-colors hover:bg-foreground/5 hover:text-foreground"
+          className="rounded-md p-0.5 text-muted-foreground/70 motion-safe:transition-colors hover:bg-foreground/5 hover:text-foreground"
         >
           <X size={11} aria-hidden />
         </button>
       </div>
-      <ul className="flex flex-col gap-1">
-        {ONBOARDING_STEPS.map((step) => (
-          <StepRow
-            key={step.id}
-            id={step.id}
-            title={step.title}
-            why={step.why}
-            done={progress.completed.has(step.id)}
-          />
-        ))}
-      </ul>
+      <div className="flex flex-col gap-2.5">
+        {GROUP_ORDER.map((group) => {
+          const steps = ONBOARDING_STEPS.filter((s) => s.group === group);
+          if (steps.length === 0) {
+            return null;
+          }
+          return (
+            <div key={group} className="flex flex-col gap-1">
+              <span className="px-1.5 text-[10px] font-medium uppercase tracking-[0.08em] text-muted-foreground/50">
+                {GROUP_LABEL[group]}
+              </span>
+              <ul className="flex flex-col gap-1">
+                {steps.map((step) => (
+                  <StepRow
+                    key={step.id}
+                    id={step.id}
+                    title={step.title}
+                    why={step.why}
+                    done={progress.completed.has(step.id)}
+                  />
+                ))}
+              </ul>
+            </div>
+          );
+        })}
+      </div>
       <p className="text-[10px] leading-snug text-muted-foreground/60">
         {progress.completedCount} of {progress.totalCount} steps done
       </p>
@@ -76,21 +97,14 @@ function CompletedBody() {
           onClick={() => finish()}
           title="dismiss"
           aria-label="dismiss onboarding"
-          className="rounded-sm p-0.5 text-muted-foreground/70 transition-colors hover:bg-foreground/5 hover:text-foreground"
+          className="rounded-md p-0.5 text-muted-foreground/70 motion-safe:transition-colors hover:bg-foreground/5 hover:text-foreground"
         >
           <X size={11} aria-hidden />
         </button>
       </div>
-      <p className="text-[11px] leading-snug text-muted-foreground/80">
-        Nice, you've got the hang of Goodboy. That was the last step.
+      <p className="text-2xs leading-snug text-muted-foreground/80">
+        That was the last step. Setup is complete.
       </p>
-      <button
-        type="button"
-        onClick={() => finish()}
-        className="self-start rounded-md bg-primary px-2 py-1 text-2xs font-semibold text-primary-foreground transition-colors hover:brightness-110"
-      >
-        Done
-      </button>
     </>
   );
 }
@@ -107,7 +121,7 @@ function StepRow({ title, why, done }: StepRowProps) {
     <li
       title={why}
       className={cn(
-        'flex items-center gap-2 rounded-md px-1.5 py-1 text-2xs transition-colors',
+        'flex items-center gap-2 rounded-md px-1.5 py-1 text-2xs motion-safe:transition-colors',
         done ? 'text-muted-foreground/60' : 'text-foreground',
       )}
     >
@@ -137,14 +151,14 @@ export const OnboardingChip = () => {
       onClick={() => reopen()}
       title={`Setup, ${progress.completedCount} of ${progress.totalCount} done`}
       aria-label="open onboarding checklist"
-      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border-soft bg-subtle/60 px-1.5 py-1 transition-colors hover:border-border"
+      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border-soft bg-subtle/60 px-1.5 py-1 motion-safe:transition-colors hover:border-border"
     >
       {ONBOARDING_STEPS.map((step, i) => (
         <span
           key={step.id}
           aria-hidden
           className={cn(
-            'size-1.5 rounded-full transition-colors',
+            'size-1.5 rounded-full motion-safe:transition-colors',
             i < progress.completedCount ? 'bg-primary' : 'bg-border',
           )}
         />

@@ -24,10 +24,10 @@ export {
   deleteWorkspaceIntegration,
 } from './queries/workspace-integration';
 export {
-  setSessionExternalTask,
-  getSessionExternalTask,
+  upsertSessionExternalTask,
+  listSessionExternalTasks,
   listExternalTasksForWorkspace,
-  removeSessionExternalTask,
+  deleteSessionExternalTask,
 } from './queries/session-external-task';
 export {
   insertSession,
@@ -58,6 +58,12 @@ export {
   updateSessionWorkflowTriggerMode,
 } from './queries/session-workflow';
 export { insertMessage, listMessagesForAgent, listMessagesForSession } from './queries/message';
+export {
+  insertGoalAttachment,
+  listGoalAttachmentsForSession,
+  listGoalAttachmentsForRun,
+  deleteGoalAttachment,
+} from './queries/attachment';
 export {
   insertTurnEvent,
   insertTurnEventsBatch,
@@ -172,11 +178,19 @@ export {
   deletePendingResolution,
 } from './queries/pending-resolution';
 export {
+  insertPrReviewDraft,
+  listPrReviewDraftsForSession,
+  updatePrReviewDraftBody,
+  deletePrReviewDraft,
+  markPrReviewDraftsPublished,
+} from './queries/pr-review-draft';
+export {
   insertNotification,
   listNotifications,
   markAllNotificationsRead,
   clearAllNotifications,
   type Notification,
+  type NotificationAction,
   type NotificationKind,
   type NotificationSeverity,
 } from './queries/notification';

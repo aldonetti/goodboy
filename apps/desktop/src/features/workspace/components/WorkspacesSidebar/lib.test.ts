@@ -40,11 +40,11 @@ describe('workflowKindName', () => {
   });
 
   it('returns the library name lowercased for a known workflow', () => {
-    expect(workflowKindName(makeWorkflow('Refactor'))).toBe('refactor');
+    expect(workflowKindName(makeWorkflow('Refactor (example)'))).toBe('refactor (example)');
   });
 
   it('matches the library entry case-insensitively', () => {
-    expect(workflowKindName(makeWorkflow('rEfAcToR'))).toBe('refactor');
+    expect(workflowKindName(makeWorkflow('rEfAcToR (ExAmPlE)'))).toBe('refactor (example)');
   });
 
   it('returns the trimmed raw name for an unknown workflow', () => {
@@ -93,6 +93,10 @@ describe('resolverStatus', () => {
   it('reports "committed" when the source thread is pending resolution', () => {
     const agent = makeAgent('completed', 't2');
     expect(resolverStatus(agent, empty, new Set(['t2']), undefined)).toBe('committed');
+  });
+
+  it('reports "analyzed" from the resolver state', () => {
+    expect(resolverStatus(makeAgent('completed'), empty, empty, 'analyzed')).toBe('analyzed');
   });
 
   it('reports "wontfix" from the resolver state', () => {

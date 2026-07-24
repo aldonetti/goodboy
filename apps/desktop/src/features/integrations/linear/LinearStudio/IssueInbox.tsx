@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
-import { cn, EmptyState, SectionHeader } from '@goodboy/ui';
-import { GitPullRequest, Inbox, Loader2, MessagesSquare, Search } from 'lucide-react';
-import { ScrollFade } from '../../../../shared/components/ScrollFade';
+import { cn, EmptyState, ScrollFade, SectionHeader, Skeleton } from '@goodboy/ui';
+import { GitPullRequest, Inbox, MessagesSquare, Search } from 'lucide-react';
 import { issuePullRequests, type LinearIssue } from '../client';
-import type { LinearGroupKey, LinearIssueGroup } from './useLinearIssues';
+import { priorityTone } from '../priorityTone';
+import type { LinearIssueGroup } from './useLinearIssues';
 
 type Props = {
   readonly groups: ReadonlyArray<LinearIssueGroup>;
@@ -11,14 +11,6 @@ type Props = {
   readonly onSelect: (issue: LinearIssue) => void;
   readonly loading: boolean;
   readonly error: string | null;
-};
-
-const STATE_DOT: Record<LinearGroupKey, string> = {
-  started: 'bg-primary',
-  unstarted: 'bg-info',
-  backlog: 'bg-muted-foreground/50',
-  triage: 'bg-warning',
-  other: 'bg-muted-foreground/40',
 };
 
 export const IssueInbox = ({ groups, focusedIssueId, onSelect, loading, error }: Props) => {
@@ -58,8 +50,14 @@ export const IssueInbox = ({ groups, focusedIssueId, onSelect, loading, error }:
       </div>
 
       {loading && groups.length === 0 ? (
-        <div className="flex min-h-0 flex-1 items-center justify-center text-muted-foreground/60">
-          <Loader2 size={16} className="animate-spin" aria-hidden />
+        <div role="status" aria-label="Loading issues" className="flex flex-col gap-1 px-3 pb-3">
+          {Array.from({ length: 8 }).map((_, i) => (
+            <div key={i} className="flex items-center gap-2.5 px-2.5 py-2">
+              <Skeleton className="size-1.5 shrink-0 rounded-full" />
+              <Skeleton className="h-3 w-12 shrink-0 rounded" />
+              <Skeleton className="h-3 min-w-0 flex-1 rounded" />
+            </div>
+          ))}
         </div>
       ) : error ? (
         <div className="px-3 pb-3">
@@ -78,7 +76,7 @@ export const IssueInbox = ({ groups, focusedIssueId, onSelect, loading, error }:
           />
         </div>
       ) : (
-        <ScrollFade className="min-h-0 flex-1">
+        <ScrollFade className="min-h-0 flex-1" fadeSize={24}>
           <div className="flex flex-col gap-3 px-3 pb-3">
             {filtered.map((group) => (
               <div key={group.key} className="flex flex-col gap-1">
@@ -109,8 +107,11 @@ export const IssueInbox = ({ groups, focusedIssueId, onSelect, loading, error }:
                           )}
                         >
                           <span
-                            aria-hidden
-                            className={cn('size-1.5 shrink-0 rounded-full', STATE_DOT[group.key])}
+                            aria-label={`Priority: ${row.issue.priorityLabel ?? 'No priority'}`}
+                            className={cn(
+                              'size-1.5 shrink-0 rounded-full',
+                              priorityTone({ priority: row.issue.priority }),
+                            )}
                           />
                           <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground/70">
                             {row.issue.identifier}

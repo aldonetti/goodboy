@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { cn } from '@goodboy/ui';
+import { Tooltip, cn } from '@goodboy/ui';
 import { Check, GripVertical, Pencil, Trash2, X } from 'lucide-react';
 import type { StepDef } from '@goodboy/types';
 import { AGENT_KIND_PALETTE, ROLE_LABEL, ROLE_TO_KIND } from '../../../session/agent-kind';
@@ -26,17 +26,17 @@ export const LibraryCard = ({ def, dragDisabled, onStartDrag, onEdit, onDelete }
         onStartDrag(def, e);
       }}
       className={cn(
-        'group relative flex touch-none select-none items-start gap-2.5 rounded-md px-1.5 py-2.5 transition-colors hover:bg-muted/30',
+        'group relative flex touch-none select-none items-start gap-2.5 rounded-md px-1.5 py-2.5 motion-safe:transition-colors hover:bg-muted/30',
         dragDisabled ? 'cursor-default' : 'cursor-grab active:cursor-grabbing',
       )}
     >
       <GripVertical
         size={13}
-        className="mt-0.5 shrink-0 text-muted-foreground/25 transition-colors group-hover:text-muted-foreground/60"
+        className="shrink-0 text-muted-foreground/25 motion-safe:transition-colors group-hover:text-muted-foreground/60"
         aria-hidden
       />
       <AgentAvatar kind={kind} size="sm" />
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5 pr-14">
         <div className="flex items-baseline gap-2">
           <span className="truncate text-xs font-medium text-foreground">{def.name}</span>
           <span className={cn('shrink-0 text-2xs font-medium', AGENT_KIND_PALETTE[kind].fg)}>
@@ -44,7 +44,7 @@ export const LibraryCard = ({ def, dragDisabled, onStartDrag, onEdit, onDelete }
           </span>
         </div>
         {def.promptPrefix ? (
-          <span className="line-clamp-1 pr-14 text-2xs leading-relaxed text-muted-foreground/60">
+          <span className="line-clamp-1 text-2xs leading-relaxed text-muted-foreground/60">
             {def.promptPrefix}
           </span>
         ) : null}
@@ -52,7 +52,7 @@ export const LibraryCard = ({ def, dragDisabled, onStartDrag, onEdit, onDelete }
 
       <div className="absolute right-1.5 top-1.5 flex items-center gap-1">
         {isGlobal ? (
-          <span className="px-1 text-[9px] uppercase tracking-[0.08em] text-muted-foreground/40 group-hover:hidden">
+          <span className="px-1 text-2xs uppercase tracking-eyebrow text-muted-foreground/40 group-focus-within:hidden group-hover:hidden">
             global
           </span>
         ) : null}
@@ -62,51 +62,55 @@ export const LibraryCard = ({ def, dragDisabled, onStartDrag, onEdit, onDelete }
             onPointerDown={(e) => e.stopPropagation()}
           >
             <span className="px-1 text-2xs text-muted-foreground">Delete?</span>
-            <button
-              type="button"
-              onClick={() => {
-                setConfirming(false);
-                onDelete();
-              }}
-              title="confirm delete"
-              aria-label={`confirm delete ${def.name}`}
-              className="rounded p-0.5 text-danger transition-colors hover:bg-danger/10"
-            >
-              <Check size={12} aria-hidden />
-            </button>
-            <button
-              type="button"
-              onClick={() => setConfirming(false)}
-              title="cancel"
-              aria-label="cancel delete"
-              className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-            >
-              <X size={12} aria-hidden />
-            </button>
+            <Tooltip content="confirm delete">
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirming(false);
+                  onDelete();
+                }}
+                aria-label={`confirm delete ${def.name}`}
+                className="rounded p-0.5 text-danger motion-safe:transition-colors hover:bg-danger/10"
+              >
+                <Check size={12} aria-hidden />
+              </button>
+            </Tooltip>
+            <Tooltip content="cancel">
+              <button
+                type="button"
+                onClick={() => setConfirming(false)}
+                aria-label="cancel delete"
+                className="rounded p-0.5 text-muted-foreground motion-safe:transition-colors hover:bg-muted/50 hover:text-foreground"
+              >
+                <X size={12} aria-hidden />
+              </button>
+            </Tooltip>
           </div>
         ) : (
-          <div className="hidden items-center gap-0.5 group-hover:flex">
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={onEdit}
-              title={isGlobal ? 'edit (creates a workspace copy)' : 'edit step'}
-              aria-label={`edit ${def.name}`}
-              className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-            >
-              <Pencil size={12} aria-hidden />
-            </button>
-            {!isGlobal && (
+          <div className="hidden items-center gap-0.5 group-focus-within:flex group-hover:flex">
+            <Tooltip content={isGlobal ? 'edit (creates a workspace copy)' : 'edit step'}>
               <button
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => setConfirming(true)}
-                title="delete step"
-                aria-label={`delete ${def.name}`}
-                className="rounded p-1 text-muted-foreground transition-colors hover:bg-danger/10 hover:text-danger"
+                onClick={onEdit}
+                aria-label={`edit ${def.name}`}
+                className="rounded p-1 text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-focus-ring)] motion-safe:transition-colors hover:bg-muted/50 hover:text-foreground"
               >
-                <Trash2 size={12} aria-hidden />
+                <Pencil size={12} aria-hidden />
               </button>
+            </Tooltip>
+            {!isGlobal && (
+              <Tooltip content="delete step">
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => setConfirming(true)}
+                  aria-label={`delete ${def.name}`}
+                  className="rounded p-1 text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-focus-ring)] motion-safe:transition-colors hover:bg-danger/10 hover:text-danger"
+                >
+                  <Trash2 size={12} aria-hidden />
+                </button>
+              </Tooltip>
             )}
           </div>
         )}

@@ -158,6 +158,8 @@ function mockStore(partial: Partial<AppStore>): void {
     selector({ providerLifecycle: DEFAULT_LIFECYCLE_MAP, ...partial } as AppStore),
   );
 }
+import { NoWorkspaceScreen } from '../../app/components/AppEmptyState';
+import { ChatEmptyState } from '../../features/chat/components/ChatView/ChatEmptyState';
 import { NotificationCenter } from '../../features/notifications/components/NotificationCenter';
 import { BootSplash } from '../../app/components/BootSplash';
 import { NewSessionView } from '../../features/session/components/NewSessionView';
@@ -204,20 +206,7 @@ describe('snapshot, empty states', () => {
   });
 
   it('WorkspacesSidebar: no workspace selected', () => {
-    const { container } = render(
-      <WorkspacesSidebar
-        onOpenSettings={vi.fn()}
-        onOpenPalette={vi.fn()}
-        onOpenWorkflows={vi.fn()}
-        onOpenLinear={vi.fn()}
-        onOpenSentry={vi.fn()}
-        onOpenGitlab={vi.fn()}
-        onOpenProviders={vi.fn()}
-        onOpenGithub={vi.fn()}
-        onOpenBudget={vi.fn()}
-        onToggleCollapse={vi.fn()}
-      />,
-    );
+    const { container } = render(<WorkspacesSidebar />);
     expect(container.firstChild).toMatchSnapshot();
   });
 
@@ -232,6 +221,25 @@ describe('snapshot, empty states', () => {
 
   it('NotificationCenter: no notifications', () => {
     const { container } = render(<NotificationCenter />);
+    expect(container.firstChild).toMatchSnapshot();
+  });
+
+  it('NoWorkspaceScreen: no workspace, add-workspace CTA', () => {
+    const { container, getByRole } = render(<NoWorkspaceScreen onAddWorkspace={vi.fn()} />);
+    expect(getByRole('button', { name: /add workspace/i })).toBeTruthy();
+    expect(container.firstChild).toMatchSnapshot();
+  });
+
+  it('ChatEmptyState: fresh session, set-up-a-workflow CTA', () => {
+    const { container, getByRole } = render(
+      <ChatEmptyState
+        sessionId={'sess-1' as SessionId}
+        selectedAgentId={null}
+        phaseRuns={[]}
+        hasWorkflow={false}
+      />,
+    );
+    expect(getByRole('button', { name: /set up a workflow/i })).toBeTruthy();
     expect(container.firstChild).toMatchSnapshot();
   });
 });

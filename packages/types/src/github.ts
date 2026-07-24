@@ -11,9 +11,21 @@ export type GhTokenStatus = {
   scoped?: boolean;
 };
 
-export type PullRequestStateKind = 'draft' | 'open' | 'approved' | 'merged' | 'closed';
+export type GithubIssue = {
+  number: number;
+  title: string;
+  body: string;
+  url: string;
+  state: string;
+  labels: ReadonlyArray<string>;
+  updatedAt: string;
+};
+
+export type PullRequestStateKind = 'draft' | 'open' | 'approved' | 'queued' | 'merged' | 'closed';
 
 export type PullRequestChecks = 'pending' | 'success' | 'failure' | null;
+
+export type PrMergeMethod = 'squash' | 'merge' | 'rebase';
 
 export type PullRequestState = {
   number: number;
@@ -28,6 +40,7 @@ export type PullRequestState = {
   reviewDecision: 'approved' | 'changes_requested' | 'review_required' | null;
   body: string;
   updatedAt: string;
+  mergeQueue?: { position: number | null } | null;
 };
 
 export type LinkedIssue = {

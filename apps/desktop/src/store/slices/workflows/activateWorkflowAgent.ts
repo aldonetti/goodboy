@@ -9,12 +9,22 @@ import {
   kindConsumesPlan,
   type AgentKind,
 } from '../../../features/session/agent-kind';
-import { buildGoalKickoffSection, buildPlanKickoffSection, composeKickoff } from '../../kickoff';
+import {
+  buildGoalKickoffSection,
+  buildPlanKickoffSection,
+  composeKickoff,
+  composeStepBoundary,
+} from '../../kickoff';
 import { fanOutClusters, selectFanOutPlan } from './clusterImplementation';
 import type { GetFn, SetFn } from './types';
 
 export const activateWorkflowAgent = (set: SetFn, get: GetFn) => {
-  return async (sessionId: SessionId, agentId: AgentId, explicitPlanId?: PlanId) => {
+  return async (
+    sessionId: SessionId,
+    agentId: AgentId,
+    explicitPlanId?: PlanId,
+    navigate = true,
+  ) => {
     const runs = get().sessionPhaseRuns[sessionId] ?? [];
     const agent = runs.find((r) => r.id === agentId);
     if (!agent || !agent.stepId) {
@@ -34,7 +44,6 @@ export const activateWorkflowAgent = (set: SetFn, get: GetFn) => {
     const goalSection = buildGoalKickoffSection(run?.goal ?? template?.goal);
 
     set((s) => ({
-      selectedAgentId: { ...s.selectedAgentId, [sessionId]: agentId },
       agentTurnState: {
         ...s.agentTurnState,
         [agentId]: {
@@ -42,6 +51,7 @@ export const activateWorkflowAgent = (set: SetFn, get: GetFn) => {
           lastActivityAt: new Date().toISOString() as IsoDateTime,
         },
       },
+      ...(navigate ? { selectedAgentId: { ...s.selectedAgentId, [sessionId]: agentId } } : {}),
     }));
 
     const effectiveKind: AgentKind =
@@ -63,6 +73,14 @@ export const activateWorkflowAgent = (set: SetFn, get: GetFn) => {
       : '';
     const planToConsume = explicitPlan ?? (latestPlan?.status === 'active' ? latestPlan : null);
 
+    const fanOutPlan =
+      effectiveKind === 'implementer'
+        ? selectFanOutPlan(get, sessionId, {
+            workflowRunId: agent.workflowRunId,
+            explicitPlan,
+          })
+        : null;
+
     if (consumesPlan && planToConsume) {
       await invokeAddPlanConsumption(planToConsume.id, agentId);
       const refreshedPlans = await invokeListPlansForSession(sessionId);
@@ -73,13 +91,6 @@ export const activateWorkflowAgent = (set: SetFn, get: GetFn) => {
       }));
     }
 
-    const fanOutPlan =
-      effectiveKind === 'implementer'
-        ? selectFanOutPlan(get, sessionId, {
-            workflowRunId: agent.workflowRunId,
-            explicitPlan,
-          })
-        : null;
     const clusters =
       fanOutPlan?.clusters && fanOutPlan.clusters.length >= 2 ? fanOutPlan.clusters : undefined;
     if (clusters && clusters.length >= 2) {
@@ -87,7 +98,12 @@ export const activateWorkflowAgent = (set: SetFn, get: GetFn) => {
       return;
     }
 
-    const kickoff = composeKickoff(goalSection, planSection, promptPrefix);
+    const kickoff = composeKickoff(
+      goalSection,
+      planSection,
+      promptPrefix,
+      composeStepBoundary(agentId),
+    );
     if (kickoff.length > 0) {
       void get().sendTurn({ sessionId, agentId, content: kickoff });
     }

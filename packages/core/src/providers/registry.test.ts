@@ -10,6 +10,8 @@ import {
   getCapabilities,
   listSupportedProviders,
 } from './registry';
+import { getDefaultTurnModel } from './capabilities';
+import { GEMINI_DEFAULT_MODEL } from './gemini/constants';
 
 describe('listSupportedProviders', () => {
   it('returns all five provider ids', () => {
@@ -105,6 +107,15 @@ describe('getCapabilities', () => {
     const caps = getCapabilities('gemini');
     expect(caps.models.length).toBeGreaterThan(0);
     expect(caps.models.some((m) => m.tier === 'cheap')).toBe(true);
+  });
+
+  it('getDefaultTurnModel for gemini returns the cheap default, not the pro turn model', () => {
+    expect(getDefaultTurnModel('gemini')).toBe(GEMINI_DEFAULT_MODEL);
+    expect(getDefaultTurnModel('gemini')).toBe('gemini-3.5-flash');
+  });
+
+  it('getDefaultTurnModel for cursor returns the composer turn model', () => {
+    expect(getDefaultTurnModel('cursor')).toBe('composer-2');
   });
 
   it('all models have required fields', () => {

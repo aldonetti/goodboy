@@ -76,7 +76,8 @@ vi.mock('@goodboy/db', () => ({
   reconnectWorkspace: vi.fn(async () => undefined),
   touchWorkspaceLastAccessed: vi.fn(async () => undefined),
   findWorkspaceByRootPath: vi.fn(async () => null),
-  setSessionExternalTask: vi.fn(async () => undefined),
+  upsertSessionExternalTask: vi.fn(async () => undefined),
+  deleteSessionExternalTask: vi.fn(async () => undefined),
   listExternalTasksForWorkspace: vi.fn(async () => []),
   listContextSlotsForSession: vi.fn(async () => []),
   insertContextSlotHistory: vi.fn(async () => undefined),
@@ -466,7 +467,6 @@ describe('store contract', () => {
         sessionSlots: {},
         slotHistory: {},
         summarizerStatus: {},
-        sessionNextActions: {},
         budgetRules: [],
         sessionBudgets: {},
         providerSpendBreakdown: [],
@@ -541,6 +541,23 @@ describe('store contract', () => {
       const store = await getStore();
       store.getState().setSidebarProviderFilter(['anthropic']);
       expect(store.getState().sidebarProviderFilter).toEqual(['anthropic']);
+    });
+
+    it('setPanelSectionExpanded merges per-session without clobbering siblings', async () => {
+      const store = await getStore();
+      store.getState().setPanelSectionExpanded(SESSION_ID, 'workflow', true);
+      store.getState().setPanelSectionExpanded(SESSION_ID, 'agents', false);
+      store.getState().setPanelSectionExpanded(SESSION_ID_2, 'scripts', true);
+      const state = store.getState().sessionPanelExpanded;
+      expect(state[SESSION_ID]).toEqual({ workflow: true, agents: false });
+      expect(state[SESSION_ID_2]).toEqual({ scripts: true });
+    });
+
+    it('setPanelSectionExpanded leaves absent values to fall back', async () => {
+      const store = await getStore();
+      store.getState().setPanelSectionExpanded(SESSION_ID, 'workflow', true);
+      const state = store.getState().sessionPanelExpanded;
+      expect(state[SESSION_ID]?.scripts ?? 'fallback').toBe('fallback');
     });
 
     it('refreshUnreadWorkspaces stores the set returned by the invoker', async () => {

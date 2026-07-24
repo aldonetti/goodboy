@@ -1,15 +1,34 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkflowLibraryStep } from '@goodboy/core';
+import type { Agent, AgentId, SessionId, StepId, WorkflowRunId } from '@goodboy/types';
 import {
   AGENT_KIND_DEFAULTS,
   AGENT_KIND_META,
   AGENT_KIND_PALETTE,
   type AgentKind,
+  agentHomeLens,
+  classifyAgent,
   inferAgentKindFromName,
   inferAgentKindFromStep,
+  isStandaloneAgent,
   kindConsumesPlan,
   resolveAgentKind,
+  resolveRootAgent,
+  selectNonResolverStandaloneAgents,
+  selectStandaloneAgents,
 } from './agent-kind';
+
+const agentOf = (over: Partial<Agent> = {}): Agent => ({
+  id: 'a1' as AgentId,
+  sessionId: 'sess-1' as SessionId,
+  ordinal: 0,
+  name: 'agent',
+  status: 'pending',
+  ...over,
+});
+
+const WF = 'wf-1' as WorkflowRunId;
+const STEP = 'step-1' as StepId;
 
 const ALL_KINDS: ReadonlyArray<AgentKind> = [
   'scout',
@@ -18,6 +37,7 @@ const ALL_KINDS: ReadonlyArray<AgentKind> = [
   'debugger',
   'tester',
   'reviewer',
+  'pr-reviewer',
   'docs',
   'resolver',
   'generic',
@@ -26,6 +46,193 @@ const ALL_KINDS: ReadonlyArray<AgentKind> = [
 function makeStep(role: string, name = role): WorkflowLibraryStep {
   return { name, role, promptPrefix: '', expectedOutput: '' };
 }
+
+describe('resolveRootAgent', () => {
+  it('routes a cluster child through its topmost workflow-step ancestor', () => {
+    const root = agentOf({
+      id: 'root' as AgentId,
+      workflowRunId: WF,
+      stepId: STEP,
+      kind: 'implementer',
+    });
+    const child = agentOf({
+      id: 'child' as AgentId,
+      parentAgentId: root.id,
+      workflowRunId: WF,
+      kind: 'scout',
+    });
+
+    const resolved = resolveRootAgent({ agents: [child, root], agentId: child.id });
+
+    expect(resolved).toBe(root);
+    if (resolved == null) {
+      throw new Error('Expected a root agent');
+    }
+    expect(agentHomeLens(resolved, classifyAgent(resolved, null))).toBe('workflows');
+  });
+
+  it('routes a parallel branch with only a step binding to its orchestrator home', () => {
+    const orchestrator = agentOf({
+      id: 'orchestrator' as AgentId,
+      workflowRunId: WF,
+      stepId: STEP,
+      kind: 'implementer',
+    });
+    const branch = agentOf({
+      id: 'branch' as AgentId,
+      parentAgentId: orchestrator.id,
+      stepId: 'branch-step' as StepId,
+      kind: 'implementer',
+    });
+
+    const resolved = resolveRootAgent({ agents: [branch, orchestrator], agentId: branch.id });
+
+    expect(resolved).toBe(orchestrator);
+    if (resolved == null) {
+      throw new Error('Expected an orchestrating agent');
+    }
+    expect(agentHomeLens(resolved, classifyAgent(resolved, null))).toBe('workflows');
+  });
+
+  it('stops at the highest available agent when a parent is missing', () => {
+    const child = agentOf({ id: 'child' as AgentId, parentAgentId: 'missing' as AgentId });
+
+    expect(resolveRootAgent({ agents: [child], agentId: child.id })).toBe(child);
+    expect(resolveRootAgent({ agents: [child], agentId: 'unknown' as AgentId })).toBeNull();
+  });
+
+  it('stops safely when the parent chain contains a cycle', () => {
+    const first = agentOf({ id: 'first' as AgentId, parentAgentId: 'second' as AgentId });
+    const second = agentOf({ id: 'second' as AgentId, parentAgentId: first.id });
+
+    expect(resolveRootAgent({ agents: [first, second], agentId: first.id })).toBe(second);
+  });
+});
+
+describe('agentHomeLens', () => {
+  it('routes a full workflow step agent (workflowRunId + stepId) to workflows', () => {
+    expect(agentHomeLens(agentOf({ workflowRunId: WF, stepId: STEP }), 'implementer')).toBe(
+      'workflows',
+    );
+  });
+
+  it('routes a cluster child without a step binding to agents', () => {
+    expect(agentHomeLens(agentOf({ workflowRunId: WF }), 'implementer')).toBe('agents');
+  });
+
+  it('routes a scout sub-agent without a step binding to agents', () => {
+    expect(
+      agentHomeLens(agentOf({ workflowRunId: WF, parentAgentId: 'p1' as AgentId }), 'scout'),
+    ).toBe('agents');
+  });
+
+  it('routes a resolver without a step binding to resolve', () => {
+    expect(agentHomeLens(agentOf({ workflowRunId: WF }), 'resolver')).toBe('resolve');
+  });
+
+  it('routes a resolver with no workflowRunId to resolve', () => {
+    expect(agentHomeLens(agentOf({}), 'resolver')).toBe('resolve');
+  });
+
+  it('routes a hand-spawned agent (no workflowRunId, non-resolver) to agents', () => {
+    expect(agentHomeLens(agentOf({}), 'generic')).toBe('agents');
+    expect(agentHomeLens(agentOf({}), 'scout')).toBe('agents');
+  });
+
+  it('does not route to workflows on stepId alone when workflowRunId is absent', () => {
+    expect(agentHomeLens(agentOf({ stepId: STEP }), 'generic')).toBe('agents');
+    expect(agentHomeLens(agentOf({ stepId: STEP }), 'resolver')).toBe('resolve');
+  });
+});
+
+describe('isStandaloneAgent', () => {
+  it('treats a top-level agent with no workflow binding as standalone', () => {
+    expect(isStandaloneAgent(agentOf())).toBe(true);
+  });
+
+  it('rejects a child agent', () => {
+    expect(isStandaloneAgent(agentOf({ parentAgentId: 'parent' as AgentId }))).toBe(false);
+  });
+
+  it('rejects an agent bound to a workflow step', () => {
+    expect(isStandaloneAgent(agentOf({ workflowRunId: WF, stepId: STEP }))).toBe(false);
+  });
+
+  it('keeps an agent that has a workflowRunId but no stepId', () => {
+    expect(isStandaloneAgent(agentOf({ workflowRunId: WF }))).toBe(true);
+  });
+});
+
+describe('selectStandaloneAgents', () => {
+  it('filters out child and workflow-bound agents', () => {
+    const agents = [
+      agentOf({ id: 'standalone' as AgentId }),
+      agentOf({ id: 'child' as AgentId, parentAgentId: 'parent' as AgentId }),
+      agentOf({ id: 'workflow' as AgentId, workflowRunId: WF, stepId: STEP }),
+    ];
+
+    expect(selectStandaloneAgents(agents)).toHaveLength(1);
+  });
+
+  it('returns an empty array when given none', () => {
+    expect(selectStandaloneAgents([])).toEqual([]);
+  });
+});
+
+describe('selectNonResolverStandaloneAgents', () => {
+  it('keeps a generic standalone agent', () => {
+    const agents = [agentOf({ id: 'generic' as AgentId, name: 'explore the repo' })];
+    expect(selectNonResolverStandaloneAgents(agents, {})).toHaveLength(1);
+  });
+
+  it('excludes a name-classified resolver', () => {
+    const agents = [agentOf({ id: 'resolver' as AgentId, name: 'resolve foo' })];
+    expect(selectNonResolverStandaloneAgents(agents, {})).toHaveLength(0);
+  });
+
+  it('prefers a persisted kind over name inference', () => {
+    const agents = [
+      agentOf({ id: 'persisted' as AgentId, name: 'resolve foo', kind: 'implementer' }),
+    ];
+    expect(selectNonResolverStandaloneAgents(agents, {})).toHaveLength(1);
+  });
+
+  it('excludes an agent with a persisted resolver kind', () => {
+    const agents = [
+      agentOf({ id: 'persisted' as AgentId, name: 'explore the repo', kind: 'resolver' }),
+    ];
+    expect(selectNonResolverStandaloneAgents(agents, {})).toHaveLength(0);
+  });
+
+  it('excludes an agent overridden to resolver', () => {
+    const agents = [
+      agentOf({ id: 'override' as AgentId, name: 'explore the repo', kind: 'implementer' }),
+    ];
+    const overrides: Record<string, AgentKind> = { override: 'resolver' };
+
+    expect(selectNonResolverStandaloneAgents(agents, overrides)).toHaveLength(0);
+  });
+
+  it('prefers a non-resolver override over persisted kind and name inference', () => {
+    const agents = [agentOf({ id: 'override' as AgentId, name: 'resolve foo', kind: 'resolver' })];
+    const overrides: Record<string, AgentKind> = { override: 'scout' };
+
+    expect(selectNonResolverStandaloneAgents(agents, overrides)).toHaveLength(1);
+  });
+
+  it('excludes a workflow-step agent that is not standalone', () => {
+    const agents = [
+      agentOf({
+        id: 'workflow' as AgentId,
+        name: 'step agent',
+        workflowRunId: WF,
+        stepId: STEP,
+      }),
+    ];
+
+    expect(selectNonResolverStandaloneAgents(agents, {})).toHaveLength(0);
+  });
+});
 
 describe('AGENT_KIND_PALETTE', () => {
   it('has an entry for every AgentKind', () => {
@@ -61,11 +268,12 @@ describe('AGENT_KIND_DEFAULTS', () => {
     }
   });
 
-  it('implementer / debugger / reviewer / tester / resolver → sonnet, medium effort', () => {
+  it('implementer / debugger / reviewer / pr-reviewer / tester / resolver → sonnet, medium effort', () => {
     for (const kind of [
       'implementer',
       'debugger',
       'reviewer',
+      'pr-reviewer',
       'tester',
       'resolver',
     ] as AgentKind[]) {
@@ -86,6 +294,7 @@ describe('AGENT_KIND_DEFAULTS', () => {
       'debugger',
       'tester',
       'reviewer',
+      'pr-reviewer',
       'docs',
       'generic',
     ];
@@ -154,6 +363,28 @@ describe('resolveAgentKind', () => {
   });
 });
 
+describe('classifyAgent', () => {
+  it('prefers an override over persisted kind and name inference', () => {
+    expect(classifyAgent(agentOf({ name: 'plan migration', kind: 'scout' }), 'docs')).toBe('docs');
+  });
+
+  it('prefers a valid persisted kind over name inference', () => {
+    expect(classifyAgent(agentOf({ name: 'plan migration', kind: 'reviewer' }), null)).toBe(
+      'reviewer',
+    );
+  });
+
+  it('falls back to name inference for an invalid persisted kind', () => {
+    expect(classifyAgent(agentOf({ name: 'debug startup', kind: 'unknown' }), null)).toBe(
+      'debugger',
+    );
+  });
+
+  it('returns generic without a persisted kind or meaningful name', () => {
+    expect(classifyAgent(agentOf({ name: 'agent 1' }), null)).toBe('generic');
+  });
+});
+
 describe('inferAgentKindFromName', () => {
   it.each([
     ['Scout', 'scout'],
@@ -169,6 +400,8 @@ describe('inferAgentKindFromName', () => {
     ['Reproduce', 'debugger'],
     ['Review diff', 'reviewer'],
     ['Verify', 'reviewer'],
+    ['pr reviewer', 'pr-reviewer'],
+    ['PR review #42', 'pr-reviewer'],
     ['Test', 'tester'],
     ['Write docs', 'docs'],
     ['resolve: alice on foo.ts:42', 'resolver'],
@@ -187,7 +420,15 @@ describe('kindConsumesPlan', () => {
   });
 
   it('keeps read/test/doc roles as passthrough', () => {
-    for (const kind of ['scout', 'reviewer', 'tester', 'docs', 'planner', 'resolver'] as const) {
+    for (const kind of [
+      'scout',
+      'reviewer',
+      'pr-reviewer',
+      'tester',
+      'docs',
+      'planner',
+      'resolver',
+    ] as const) {
       expect(kindConsumesPlan(kind)).toBe(false);
     }
   });

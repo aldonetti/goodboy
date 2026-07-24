@@ -1,12 +1,19 @@
 export {
   buildStepPrompt,
+  classifyWorkflowChain,
   currentStep,
   findReusableAgent,
   isWorkflowComplete,
   nextStep,
   runsForWorkflowRun,
+  type WorkflowChainState,
 } from './sequencer';
-export { WorkflowPropagator, type WorkflowPropagatorDeps } from './propagator';
+export {
+  buildChainCarryForward,
+  buildParallelCarryForward,
+  type ChainCarryForwardStep,
+  type ParallelCarryForwardBranch,
+} from './propagator';
 export { WORKFLOW_LIBRARY, type WorkflowLibraryEntry, type WorkflowLibraryStep } from './library';
 export { seedWorkflowLibrary, type SeedResult, type SeedWorkflowLibraryDeps } from './seeder';
 export {
@@ -19,3 +26,9 @@ export {
   type WorkflowFormatDeps,
 } from './format';
 export { polishWorkflowGoal, parsePolishedGoal, type GoalPolishDeps } from './polish';
+export {
+  polishStepInstruction,
+  parsePolishedStep,
+  type StepPolishDeps,
+  type StepPolishInput,
+} from './polish-step';

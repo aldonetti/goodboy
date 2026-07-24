@@ -1,12 +1,41 @@
 import { useEffect, useMemo, useState } from 'react';
 import { cn, Divider } from '@goodboy/ui';
 import { RefreshCw } from 'lucide-react';
-import type { WorkspaceId } from '@goodboy/types';
+import type { ReviewablePr, WorkspaceId } from '@goodboy/types';
 import { StudioShell } from '../../../../shared/components/StudioShell';
+import { IntegrationGlyph } from '../../components/IntegrationGlyph';
+import { EMPTY_ARRAY, useAppStore } from '../../../../store';
+import { ConnectIntegrationEmptyState } from '../../ConnectIntegrationEmptyState';
+import { resolveIntegrationConnection } from '../../connection';
 import { IssueInbox } from './IssueInbox';
 import { IssueDetailPanel } from './IssueDetailPanel';
+import { MrDetailPanel } from './MrDetailPanel';
+import { MrInbox } from './MrInbox';
 import { useGitlabIssues } from './useGitlabIssues';
-import type { GitlabIssue } from '../client';
+import { useGitlabMrs } from './useGitlabMrs';
+import type { GitlabIssue, GitlabMergeRequest } from '../client';
+import { StudioTabs, type StudioTab } from '../../../../shared/components/StudioTabs';
+import {
+  SegmentedControl,
+  type SegmentedOption,
+} from '../../../../shared/components/SegmentedControl';
+import { ReviewInboxList } from '../../../review/components/ReviewInboxList';
+import { ReviewPrDetailPanel } from '../../../review/components/ReviewPrDetailPanel';
+
+type Tab = 'issues' | 'merge-requests';
+
+type ReviewScope = 'mine' | 'others' | 'all';
+
+const TABS: ReadonlyArray<StudioTab<Tab>> = [
+  { value: 'issues', label: 'Issues' },
+  { value: 'merge-requests', label: 'Merge requests' },
+];
+
+const REVIEW_SCOPES: ReadonlyArray<SegmentedOption<ReviewScope>> = [
+  { value: 'mine', label: 'Mine' },
+  { value: 'others', label: 'Others' },
+  { value: 'all', label: 'All' },
+];
 
 type Props = {
   readonly workspaceId: WorkspaceId;
@@ -16,8 +45,25 @@ type Props = {
 };
 
 export const GitlabStudio = ({ workspaceId, workspaceName, initialIssueId, onClose }: Props) => {
-  const { groups, loading, error, refetch } = useGitlabIssues(workspaceId);
+  const integrations = useAppStore(
+    (state) => state.workspaceIntegrations[workspaceId] ?? EMPTY_ARRAY,
+  );
+  const isConnected = resolveIntegrationConnection({
+    provider: 'gitlab',
+    integrations,
+    remoteKind: null,
+    externalTasks: EMPTY_ARRAY,
+  }).isConnected;
+  const { groups, loading, error, refetch } = useGitlabIssues({
+    workspaceId,
+    isEnabled: isConnected,
+  });
+  const mergeRequests = useGitlabMrs({ workspaceId, isEnabled: isConnected });
   const [focused, setFocused] = useState<GitlabIssue | null>(null);
+  const [focusedMr, setFocusedMr] = useState<GitlabMergeRequest | null>(null);
+  const [tab, setTab] = useState<Tab>('issues');
+  const [reviewScope, setReviewScope] = useState<ReviewScope>('mine');
+  const [focusedReviewPr, setFocusedReviewPr] = useState<ReviewablePr | null>(null);
 
   useEffect(() => {
     if (focused !== null) {
@@ -38,6 +84,16 @@ export const GitlabStudio = ({ workspaceId, workspaceName, initialIssueId, onClo
     }
   }, [focused, groups, initialIssueId]);
 
+  useEffect(() => {
+    if (focusedMr != null) {
+      return;
+    }
+    const first = mergeRequests.groups[0]?.rows[0] ?? null;
+    if (first != null) {
+      setFocusedMr(first);
+    }
+  }, [focusedMr, mergeRequests.groups]);
+
   const focusedRow = useMemo(() => {
     if (!focused) {
       return null;
@@ -53,56 +109,111 @@ export const GitlabStudio = ({ workspaceId, workspaceName, initialIssueId, onClo
 
   return (
     <StudioShell
-      glyph={
-        <span className="flex size-8 items-center justify-center rounded-lg bg-provider-gitlab/10">
-          <span className="flex size-4 items-center justify-center rounded-sm bg-provider-gitlab text-[9px] font-bold text-white">
-            G
-          </span>
-        </span>
-      }
+      glyph={<IntegrationGlyph provider="gitlab" framed />}
       title="GitLab"
       workspaceName={workspaceName}
       closeLabel="close gitlab studio"
       headerAccessory={
-        <button
-          type="button"
-          onClick={refetch}
-          disabled={loading}
-          title="Refresh issues"
-          aria-label="Refresh issues"
-          className={cn(
-            'inline-flex items-center justify-center rounded-md border border-border-soft p-1.5',
-            'text-muted-foreground transition-colors',
-            'hover:border-border hover:bg-muted/50 hover:text-foreground disabled:opacity-50',
-          )}
-        >
-          <RefreshCw size={13} aria-hidden className={loading ? 'animate-spin' : undefined} />
-        </button>
+        isConnected ? (
+          <div className="flex items-center gap-2">
+            <StudioTabs ariaLabel="GitLab work" tabs={TABS} value={tab} onChange={setTab} />
+            <button
+              type="button"
+              onClick={tab === 'issues' ? refetch : mergeRequests.refetch}
+              disabled={tab === 'issues' ? loading : mergeRequests.loading}
+              title={tab === 'issues' ? 'Refresh issues' : 'Refresh merge requests'}
+              aria-label={tab === 'issues' ? 'Refresh issues' : 'Refresh merge requests'}
+              className={cn(
+                'inline-flex items-center justify-center rounded-md border border-border-soft p-1.5',
+                'text-muted-foreground transition-colors',
+                'hover:border-border hover:bg-muted/50 hover:text-foreground disabled:opacity-50',
+              )}
+            >
+              <RefreshCw size={13} aria-hidden />
+            </button>
+          </div>
+        ) : null
       }
       onClose={onClose}
     >
-      {(requestClose) => (
-        <>
-          <div className="w-72 shrink-0">
-            <IssueInbox
-              groups={groups}
-              focusedIssueId={focused?.id ?? null}
-              onSelect={setFocused}
-              loading={loading}
-              error={error}
-            />
+      {(requestClose) =>
+        !isConnected ? (
+          <div className="flex min-h-0 flex-1 items-center justify-center">
+            <ConnectIntegrationEmptyState provider="gitlab" />
           </div>
-          <Divider orientation="vertical" />
-          <div className="min-h-0 flex-1">
-            <IssueDetailPanel
-              issue={focused}
-              sessionId={focusedRow?.sessionId ?? null}
-              workspaceId={workspaceId}
-              onClose={requestClose}
-            />
-          </div>
-        </>
-      )}
+        ) : tab === 'issues' ? (
+          <>
+            <div className="w-72 shrink-0">
+              <IssueInbox
+                groups={groups}
+                focusedIssueId={focused?.id ?? null}
+                onSelect={setFocused}
+                loading={loading}
+                error={error}
+              />
+            </div>
+            <Divider orientation="vertical" />
+            <div className="min-h-0 flex-1">
+              <IssueDetailPanel
+                issue={focused}
+                sessionId={focusedRow?.sessionId ?? null}
+                workspaceId={workspaceId}
+                onClose={requestClose}
+              />
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex w-72 shrink-0 flex-col">
+              <div className="shrink-0 px-3 pt-3">
+                <SegmentedControl
+                  ariaLabel="Review inbox filter"
+                  options={REVIEW_SCOPES}
+                  value={reviewScope}
+                  onChange={setReviewScope}
+                />
+              </div>
+              {reviewScope === 'mine' ? (
+                <div className="min-h-0 flex-1">
+                  <MrInbox
+                    groups={mergeRequests.groups}
+                    focusedMrId={focusedMr?.id ?? null}
+                    onSelect={setFocusedMr}
+                    loading={mergeRequests.loading}
+                    error={mergeRequests.error}
+                  />
+                </div>
+              ) : (
+                <ReviewInboxList
+                  workspaceId={workspaceId}
+                  provider="gitlab"
+                  scope={reviewScope}
+                  focusedPrId={focusedReviewPr?.id ?? null}
+                  onSelect={setFocusedReviewPr}
+                />
+              )}
+            </div>
+            <Divider orientation="vertical" />
+            <div className="min-h-0 flex-1">
+              {reviewScope === 'mine' ? (
+                <MrDetailPanel
+                  mr={focusedMr}
+                  workspaceId={workspaceId}
+                  host={mergeRequests.host}
+                  onRefresh={mergeRequests.refetch}
+                  onClose={requestClose}
+                />
+              ) : (
+                <ReviewPrDetailPanel
+                  pr={focusedReviewPr}
+                  workspaceId={workspaceId}
+                  onClose={requestClose}
+                />
+              )}
+            </div>
+          </>
+        )
+      }
     </StudioShell>
   );
 };

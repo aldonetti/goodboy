@@ -60,6 +60,7 @@ export const setCurrentWorkspace = (set: SetFn, get: GetFn) => {
       slotHistory: {},
       sessionWorktrees: {},
       sessionBranches: {},
+      sessionExternalTasks: {},
       sessionPhaseRuns: {},
       selectedAgentId: {},
       agentRunHistory: {},
@@ -67,13 +68,13 @@ export const setCurrentWorkspace = (set: SetFn, get: GetFn) => {
       sessionMergeConflicts: {},
       sessionBudgets: {},
       summarizerStatus: {},
-      sessionNextActions: {},
       budgetAlerts: [],
       unknownPayloadCounts: {},
       sidebarSessionSearch: '',
       sidebarStateFilter: [],
       sidebarProviderFilter: [],
       sessionLoading: {},
+      boardReady: false,
     });
     if (id) {
       const touchNow = new Date().toISOString() as IsoDateTime;
@@ -119,7 +120,7 @@ export const setCurrentWorkspace = (set: SetFn, get: GetFn) => {
       const [worktreesBySession, agentsBySession, externalTasks] = await Promise.all([
         listWorktreesForSessions(tauriDatabase, sessionIds),
         listAgentsForSessions(tauriDatabase, sessionIds),
-        listExternalTasksForWorkspace(tauriDatabase, id),
+        listExternalTasksForWorkspace({ db: tauriDatabase, workspaceId: id }),
       ]);
       const sessionWorktrees: Record<string, ReadonlyArray<string>> = {};
       const sessionBranches: Record<string, string> = {};
@@ -142,8 +143,10 @@ export const setCurrentWorkspace = (set: SetFn, get: GetFn) => {
           }
         }
       }
-      const externalTasksMap: Record<string, SessionExternalTask> = {};
-      for (const task of externalTasks) externalTasksMap[task.sessionId] = task;
+      const externalTasksMap: Record<string, SessionExternalTask[]> = {};
+      for (const task of externalTasks) {
+        externalTasksMap[task.sessionId] = [...(externalTasksMap[task.sessionId] ?? []), task];
+      }
       set((state) => ({
         sessions,
         sessionWorktrees,
@@ -152,6 +155,9 @@ export const setCurrentWorkspace = (set: SetFn, get: GetFn) => {
         agentKindOverride: { ...state.agentKindOverride, ...kindOverridesFromDb },
         sessionExternalTasks: { ...state.sessionExternalTasks, ...externalTasksMap },
       }));
+      if (get().currentWorkspaceId === id && Object.keys(sessionBranches).length === 0) {
+        set({ boardReady: true });
+      }
       // eslint-disable-next-line no-console
       console.log(`[perf] workspace:firstPaint ${(performance.now() - tWsLoad).toFixed(0)}ms`);
 

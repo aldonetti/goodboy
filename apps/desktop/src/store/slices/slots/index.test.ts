@@ -76,7 +76,8 @@ vi.mock('@goodboy/db', () => ({
   reconnectWorkspace: vi.fn(async () => undefined),
   touchWorkspaceLastAccessed: vi.fn(async () => undefined),
   findWorkspaceByRootPath: vi.fn(async () => null),
-  setSessionExternalTask: vi.fn(async () => undefined),
+  upsertSessionExternalTask: vi.fn(async () => undefined),
+  deleteSessionExternalTask: vi.fn(async () => undefined),
   listExternalTasksForWorkspace: vi.fn(async () => []),
   listContextSlotsForSession: vi.fn(async () => []),
   insertContextSlotHistory: vi.fn(async () => undefined),
@@ -466,7 +467,6 @@ describe('store contract', () => {
         sessionSlots: {},
         slotHistory: {},
         summarizerStatus: {},
-        sessionNextActions: {},
         budgetRules: [],
         sessionBudgets: {},
         providerSpendBreakdown: [],
@@ -531,12 +531,19 @@ describe('store contract', () => {
 
     it('toggleSessionSlot upserts the slot with new enabled flag', async () => {
       const store = await getStore();
+      const db = await import('@goodboy/db');
       store.setState({
         sessionSlots: { [SESSION_ID]: [{ key: 'goal', value: 'g', enabled: true } as ContextSlot] },
       });
       await store.getState().toggleSessionSlot(SESSION_ID, 'goal', false);
       const slot = store.getState().sessionSlots[SESSION_ID]?.find((s) => s.key === 'goal');
       expect(slot?.enabled).toBe(false);
+      expect(db.upsertContextSlot).toHaveBeenCalledWith(
+        expect.anything(),
+        SESSION_ID,
+        { key: 'goal', value: 'g', enabled: false },
+        'user',
+      );
     });
   });
 

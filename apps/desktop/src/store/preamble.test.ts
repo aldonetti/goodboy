@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
 import type { ContextSlot, IsoDateTime, ProviderRunId, TurnEvent } from '@goodboy/types';
+import { describe, expect, it, vi } from 'vitest';
 import { buildContextPreamble, buildPriorTurnsBlock, getModelContextWindow } from './preamble';
 
 const NOW = '2026-05-11T00:00:00.000Z' as IsoDateTime;
@@ -30,10 +30,58 @@ describe('buildContextPreamble', () => {
     expect(out).not.toContain('a.ts');
   });
 
+  it('drops disabled slots from shared context', () => {
+    const disabledDecision: ContextSlot = {
+      key: 'decisions',
+      value: 'hidden decision',
+      enabled: false,
+    };
+    const out = buildContextPreamble([slot('goal', 'visible goal'), disabledDecision]);
+
+    expect(out).toContain('visible goal');
+    expect(out).not.toContain('hidden decision');
+  });
+
   it('empty filter result → no shared context block', () => {
     const out = buildContextPreamble([slot('open_questions', 'q?')], ['goal']);
     expect(out).not.toContain('## shared context');
     expect(out).toContain('context handoff protocol');
+  });
+
+  it('budget-compacts oversized slots before rendering the preamble', () => {
+    const decisions = Array.from(
+      { length: 20 },
+      (_, index) => `- decision-${index}-${'x'.repeat(80)}`,
+    ).join('\n');
+    const out = buildContextPreamble([slot('decisions', decisions)]);
+    expect(out).toContain('- ...');
+    expect(out).not.toContain('decision-19');
+  });
+
+  it('logs serialized slot sizes in development above 80 percent of the total budget', () => {
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+    const slots = [
+      slot('goal', 'g'.repeat(280)),
+      slot('files_touched', 'f'.repeat(1_600)),
+      slot('decisions', 'd'.repeat(1_200)),
+      slot('open_questions', 'q'.repeat(800)),
+      slot('last_output_summary', 's'.repeat(2_000)),
+    ];
+    buildContextPreamble(slots);
+    expect(debug).toHaveBeenCalledWith(
+      '[context-preamble] serialized slot budget usage',
+      expect.objectContaining({
+        totalChars: expect.any(Number),
+        slotChars: expect.objectContaining({
+          goal: expect.any(Number),
+          files_touched: expect.any(Number),
+          decisions: expect.any(Number),
+          open_questions: expect.any(Number),
+          last_output_summary: expect.any(Number),
+        }),
+      }),
+    );
+    debug.mockRestore();
   });
 });
 
@@ -67,6 +115,43 @@ describe('buildPriorTurnsBlock', () => {
     expect(out).toContain('prior turns');
     expect(out.indexOf('hello')).toBeLessThan(out.indexOf('hi there'));
     expect(out.indexOf('hi there')).toBeLessThan(out.indexOf('bye'));
+  });
+
+  it('renders workflow handoffs in chronological position', () => {
+    const events: TurnEvent[] = [
+      { kind: 'user_text', runId: RUN, text: 'implement', at: NOW },
+      { kind: 'assistant_text', runId: RUN, delta: 'implementation complete', at: NOW },
+      {
+        kind: 'step_transition',
+        runId: RUN,
+        fromStep: { ordinal: 0, name: 'Implement' },
+        toStep: { ordinal: 1, name: 'Review' },
+        carryForwardContext: 'changed `src/auth.ts`',
+        at: NOW,
+      },
+      { kind: 'user_text', runId: RUN, text: 'review', at: NOW },
+    ];
+
+    const out = buildPriorTurnsBlock(events, 1000);
+
+    expect(out).toContain('workflow handoff (carried forward): changed `src/auth.ts`');
+    expect(out.indexOf('implementation complete')).toBeLessThan(out.indexOf('workflow handoff'));
+    expect(out.indexOf('workflow handoff')).toBeLessThan(out.indexOf('review'));
+  });
+
+  it('applies the prior-turn token budget to workflow handoffs', () => {
+    const events: TurnEvent[] = [
+      {
+        kind: 'step_transition',
+        runId: RUN,
+        fromStep: { ordinal: 0, name: 'Implement' },
+        toStep: { ordinal: 1, name: 'Review' },
+        carryForwardContext: 'x'.repeat(4000),
+        at: NOW,
+      },
+    ];
+
+    expect(buildPriorTurnsBlock(events, 10)).toBe('');
   });
 
   it('drops oldest first when over budget', () => {

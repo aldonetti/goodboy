@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Check, ChevronRight, Copy, ExternalLink, MessageSquarePlus } from 'lucide-react';
-import { cn } from '@goodboy/ui';
+import { Divider, cn } from '@goodboy/ui';
 import { useToast } from '../../../../app/components/Toast';
 import type {
   AgentId,
@@ -24,6 +24,7 @@ import {
 import { CommentItem } from './comments/CommentItem';
 import { InlineComposer } from './comments/InlineComposer';
 import { ShowMoreBar } from './ShowMoreBar';
+import { SYNTAX_CLASS, highlightLine, languageForPath } from './highlight';
 
 type Props = {
   file: FileDiff;
@@ -181,6 +182,8 @@ export const FileDiffCard = ({
 
   const totalLines = useMemo(() => file.hunks.reduce((n, h) => n + h.lines.length, 0), [file]);
 
+  const lang = useMemo(() => languageForPath(file.path), [file.path]);
+
   const [visibleLines, setVisibleLines] = useState(INITIAL_VISIBLE_LINES);
 
   const visibleRows = useMemo(() => {
@@ -203,101 +206,107 @@ export const FileDiffCard = ({
   const noteCount = comments.filter((c) => c.status === 'open').length;
 
   return (
-    <section ref={registerRef} data-file-path={file.path} className="border-b border-border-soft">
-      <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-border-soft bg-background px-3 py-1.5">
-        <button
-          type="button"
-          onClick={() => setCollapsed((c) => !c)}
-          title={collapsed ? 'expand file' : 'collapse file'}
-          aria-label={collapsed ? 'expand file' : 'collapse file'}
-          className={TOOLBAR_ICON_BTN}
-        >
-          <ChevronRight
-            size={13}
-            aria-hidden
-            className={cn('transition-transform duration-150', !collapsed && 'rotate-90')}
-          />
-        </button>
-        <span
-          className={cn(
-            'w-3 shrink-0 text-center font-mono text-[11px] font-bold',
-            STATUS_COLOR[file.status],
-          )}
-          title={file.status}
-        >
-          {STATUS_GLYPH[file.status]}
-        </span>
-        <button
-          type="button"
-          onClick={() => setCollapsed((c) => !c)}
-          className="min-w-0 flex-1 truncate text-left font-mono text-xs text-foreground"
-          title={file.path}
-        >
-          {file.path}
-        </button>
-        {reviewState === 'stale' ? (
-          <span
-            className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
-            title="this file changed since you last reviewed it"
-          >
-            previously reviewed
-          </span>
-        ) : null}
-        {noteCount > 0 ? (
-          <span className="shrink-0 rounded-full bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning">
-            {noteCount} {noteCount === 1 ? 'note' : 'notes'}
-          </span>
-        ) : null}
-        <span className="shrink-0 text-[10px] tabular-nums">
-          {file.additions > 0 && <span className="text-success">+{file.additions}</span>}
-          {file.additions > 0 && file.deletions > 0 && <span className="opacity-40"> </span>}
-          {file.deletions > 0 && <span className="text-danger">−{file.deletions}</span>}
-        </span>
-        <div className="flex shrink-0 items-center gap-0.5">
+    <section ref={registerRef} data-file-path={file.path}>
+      <div className="sticky top-0 z-10 bg-background">
+        <div className="flex items-center gap-2 px-3 py-1.5">
           <button
             type="button"
-            onClick={copyPath}
-            title="copy path"
-            aria-label="copy file path"
+            onClick={() => setCollapsed((c) => !c)}
+            title={collapsed ? 'expand file' : 'collapse file'}
+            aria-label={collapsed ? 'expand file' : 'collapse file'}
             className={TOOLBAR_ICON_BTN}
           >
-            {pathCopied ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
+            <ChevronRight
+              size={13}
+              aria-hidden
+              className={cn(
+                'motion-safe:transition-transform duration-150',
+                !collapsed && 'rotate-90',
+              )}
+            />
           </button>
-          {canOpenEditor ? (
-            <button
-              type="button"
-              onClick={onOpenInEditor}
-              title="open file in editor"
-              aria-label="open file in editor"
-              className={TOOLBAR_ICON_BTN}
-            >
-              <ExternalLink size={12} />
-            </button>
-          ) : null}
+          <span
+            className={cn(
+              'w-3 shrink-0 text-center font-mono text-[11px] font-bold',
+              STATUS_COLOR[file.status],
+            )}
+            title={file.status}
+          >
+            {STATUS_GLYPH[file.status]}
+          </span>
           <button
             type="button"
-            onClick={handleToggleReviewed}
-            title={isReviewed ? 'mark as not reviewed' : 'mark as reviewed'}
-            className={cn(
-              'ml-1 inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-[10px] font-medium transition-colors',
-              isReviewed
-                ? 'border-success/40 bg-success/10 text-success'
-                : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground',
-            )}
+            onClick={() => setCollapsed((c) => !c)}
+            className="min-w-0 flex-1 truncate text-left font-mono text-xs text-foreground"
+            title={file.path}
           >
+            {file.path}
+          </button>
+          {reviewState === 'stale' ? (
             <span
+              className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
+              title="this file changed since you last reviewed it"
+            >
+              previously reviewed
+            </span>
+          ) : null}
+          {noteCount > 0 ? (
+            <span className="shrink-0 rounded-full bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning">
+              {noteCount} {noteCount === 1 ? 'note' : 'notes'}
+            </span>
+          ) : null}
+          <span className="shrink-0 text-[10px] tabular-nums">
+            {file.additions > 0 && <span className="text-success">+{file.additions}</span>}
+            {file.additions > 0 && file.deletions > 0 && <span className="opacity-40"> </span>}
+            {file.deletions > 0 && <span className="text-danger">−{file.deletions}</span>}
+          </span>
+          <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              onClick={copyPath}
+              title="copy path"
+              aria-label="copy file path"
+              className={TOOLBAR_ICON_BTN}
+            >
+              {pathCopied ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
+            </button>
+            {canOpenEditor ? (
+              <button
+                type="button"
+                onClick={onOpenInEditor}
+                title="open file in editor"
+                aria-label="open file in editor"
+                className={TOOLBAR_ICON_BTN}
+              >
+                <ExternalLink size={12} />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={handleToggleReviewed}
+              title={isReviewed ? 'mark as not reviewed' : 'mark as reviewed'}
               className={cn(
-                'flex size-3 items-center justify-center rounded-[3px] border',
+                'ml-1 inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-[10px] font-medium transition-colors',
                 isReviewed
-                  ? 'border-success bg-success text-background'
-                  : 'border-muted-foreground/50',
+                  ? 'border-success/40 bg-success/10 text-success'
+                  : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground',
               )}
             >
-              {isReviewed ? <Check size={8} aria-hidden /> : null}
-            </span>
-            Viewed
-          </button>
+              <span
+                className={cn(
+                  'flex size-3 items-center justify-center rounded-[3px] border',
+                  isReviewed
+                    ? 'border-success bg-success text-background'
+                    : 'border-muted-foreground/50',
+                )}
+              >
+                {isReviewed ? <Check size={8} aria-hidden /> : null}
+              </span>
+              Viewed
+            </button>
+          </div>
         </div>
+        <Divider />
       </div>
       {collapsed ? null : (
         <div className="p-3">
@@ -311,7 +320,10 @@ export const FileDiffCard = ({
                 <ChevronRight
                   size={10}
                   aria-hidden
-                  className={cn('transition-transform duration-150', showResolved && 'rotate-90')}
+                  className={cn(
+                    'motion-safe:transition-transform duration-150',
+                    showResolved && 'rotate-90',
+                  )}
                 />
                 {showResolved ? 'hide' : 'show'} {resolvedCount} resolved{' '}
                 {resolvedCount === 1 ? 'comment' : 'comments'}
@@ -386,7 +398,7 @@ export const FileDiffCard = ({
                         <tr key={`hunk-${row.hi}`}>
                           <td
                             colSpan={4}
-                            className="bg-muted/40 px-2 py-0.5 text-[10px] text-muted-foreground"
+                            className="border-y border-border-soft/40 bg-muted/30 px-2.5 py-1 text-[10px] font-medium tabular-nums text-muted-foreground/70"
                           >
                             {row.header}
                           </td>
@@ -416,15 +428,21 @@ export const FileDiffCard = ({
                           }}
                           className={cn(
                             'group',
-                            line.kind === 'add' && 'bg-success/10',
-                            line.kind === 'del' && 'bg-danger/10',
+                            line.kind === 'add' && 'bg-success/[0.07]',
+                            line.kind === 'del' && 'bg-danger/[0.07]',
                             selecting && 'bg-primary/15',
                           )}
                         >
                           <td
                             className={cn(
-                              'w-6 select-none px-0.5 align-top',
-                              rangeCommented && 'border-l-2 border-warning/60',
+                              'w-6 select-none border-l-2 px-0.5 align-top',
+                              rangeCommented
+                                ? 'border-warning/60'
+                                : line.kind === 'add'
+                                  ? 'border-success/50'
+                                  : line.kind === 'del'
+                                    ? 'border-danger/50'
+                                    : 'border-transparent',
                             )}
                           >
                             {canComment && anchor ? (
@@ -451,21 +469,37 @@ export const FileDiffCard = ({
                               </button>
                             ) : null}
                           </td>
-                          <td className="w-8 select-none px-1.5 text-right text-[10px] text-muted-foreground/60">
+                          <td className="w-9 select-none px-1.5 text-right text-[10px] tabular-nums text-muted-foreground/50">
                             {line.oldLine ?? ''}
                           </td>
-                          <td className="w-8 select-none px-1.5 text-right text-[10px] text-muted-foreground/60">
+                          <td className="w-9 select-none border-r border-border-soft/40 px-1.5 text-right text-[10px] tabular-nums text-muted-foreground/50">
                             {line.newLine ?? ''}
                           </td>
-                          <td
-                            className={cn(
-                              'whitespace-pre px-2',
-                              line.kind === 'add' && 'text-success',
-                              line.kind === 'del' && 'text-danger',
-                            )}
-                          >
-                            {linePrefix}
-                            {line.text}
+                          <td className="whitespace-pre px-2.5 text-foreground/80">
+                            <span
+                              aria-hidden
+                              className={cn(
+                                'select-none',
+                                line.kind === 'add'
+                                  ? 'text-success'
+                                  : line.kind === 'del'
+                                    ? 'text-danger'
+                                    : 'text-transparent',
+                              )}
+                            >
+                              {linePrefix}
+                            </span>
+                            {lang
+                              ? highlightLine(line.text, lang).map((tok, ti) =>
+                                  tok.kind === 'plain' ? (
+                                    <Fragment key={ti}>{tok.text}</Fragment>
+                                  ) : (
+                                    <span key={ti} className={SYNTAX_CLASS[tok.kind]}>
+                                      {tok.text}
+                                    </span>
+                                  ),
+                                )
+                              : line.text}
                           </td>
                         </tr>
                         {lineComments.length > 0 && (

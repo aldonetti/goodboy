@@ -63,6 +63,16 @@ import { m062OpenQuestionsTurnOrdinal } from './m062-open-questions-turn-ordinal
 import { m063OpenQuestionsRecommendedAnswer } from './m063-open-questions-recommended-answer';
 import { m064SentryProvider } from './m064-sentry-provider';
 import { m065IntegrationGitlabProvider } from './m065-integration-gitlab-provider';
+import { m066GoalAttachments } from './m066-goal-attachments';
+import { m067GeminiProviderRun } from './m067-gemini-provider-run';
+import { m068ProviderRunsGeminiRepair } from './m068-provider-runs-gemini-repair';
+import { m069RefactorExampleOnly } from './m069-refactor-example-only';
+import { m070StepLibraryExampleOnly } from './m070-step-library-example-only';
+import { m071SessionExternalTaskMultipleLinks } from './m071-session-external-task-multiple-links';
+import { m072TaskModels } from './m072-task-models';
+import { m073SessionExternalTaskGithubProvider } from './m073-session-external-task-github-provider';
+import { m074NotificationAction } from './m074-notification-action';
+import { m075PrReviewDrafts } from './m075-pr-review-drafts';
 
 export type Migration = {
   readonly version: number;
@@ -135,4 +145,14 @@ export const migrations: ReadonlyArray<Migration> = [
   { version: 63, sql: m063OpenQuestionsRecommendedAnswer },
   { version: 64, sql: m064SentryProvider },
   { version: 65, sql: m065IntegrationGitlabProvider },
+  { version: 66, sql: m066GoalAttachments },
+  { version: 67, sql: m067GeminiProviderRun },
+  { version: 68, sql: m068ProviderRunsGeminiRepair },
+  { version: 69, sql: m069RefactorExampleOnly },
+  { version: 70, sql: m070StepLibraryExampleOnly },
+  { version: 71, sql: m071SessionExternalTaskMultipleLinks },
+  { version: 72, sql: m072TaskModels },
+  { version: 73, sql: m073SessionExternalTaskGithubProvider },
+  { version: 74, sql: m074NotificationAction },
+  { version: 75, sql: m075PrReviewDrafts },
 ];

@@ -34,9 +34,9 @@ claude /logout
 
 Requires **Claude Max** (or Claude Pro). Goodboy uses your subscription cap — not an API token. API-key-only accounts are not supported for orchestration turns.
 
-### Summarizer model
+### Cheap tier model
 
-`claude-haiku-4-5` — the cheapest available Claude tier. Used for automatic context summarization between turns to keep context windows lean.
+`claude-haiku-4-5` — the cheapest available Claude tier. Auxiliary operations (summaries, branch names, planning, agent titles) default to the cheap tier of the workspace default provider; see Defaults and task models below to pin a different model.
 
 ---
 
@@ -152,60 +152,62 @@ Skipped by default; opt in when you want to verify a fresh install.
 
 ---
 
-## Google (Gemini)
+## Google (Antigravity)
+
+Google deprecated the Gemini CLI consumer "login with Google" flow on 2026-06-18. Antigravity (`agy`) is its official successor: a single Go binary installed via curl.
 
 ### Install
 
 ```bash
-npm install -g @google/gemini-cli
+curl -fsSL https://antigravity.google/cli/install.sh | bash
 ```
 
-Docs: <https://github.com/google-gemini/gemini-cli>
+Docs: <https://antigravity.google/cli>
 
-Verify: `gemini --version`
+Verify: `agy --version`
 
 ### Connect
 
 ```bash
-gemini
+agy login
 ```
 
-Launching the bare binary triggers the OAuth flow on first run — Goodboy spawns it in an external terminal. Complete the Google sign-in in the browser that opens; credentials land in `~/.gemini/oauth_creds.json`.
+`agy login` opens the Google OAuth flow in the browser; session state lands in `~/.gemini/antigravity-cli/`. Alternatively, set a Gemini API key via `GEMINI_API_KEY`, which `agy` honors with no browser round-trip.
 
 ### Disconnect
 
 ```bash
-rm -f ~/.gemini/oauth_creds.json
+rm -rf ~/.gemini/antigravity-cli
 ```
 
-gemini-cli v0.x has no `logout` subcommand. Goodboy wires the disconnect button to remove the credentials file directly.
+Goodboy wires the disconnect button to remove the session directory directly.
 
 ### Subscription tier
 
-Requires **Google AI Pro** (or the free tier with rate caps). Goodboy uses the local CLI's authenticated Google account; no API key is needed when signed in via OAuth.
+Requires **Google AI Pro** (or the free tier with rate caps). Goodboy uses the local CLI's authenticated Google account, or a `GEMINI_API_KEY` credential when set.
 
 ### Default models
 
-Per Google's Gemini 2.5 lineup:
+Per Google's Gemini 3.x lineup:
 
-- **Turn**: `gemini-2.5-pro` (default).
-- **Cheap**: `gemini-2.5-flash` (default), `gemini-2.5-flash-lite`.
+- **Turn**: `gemini-3.1-pro`.
+- **Cheap**: `gemini-3.5-flash` (default).
 
-All three support a 1M-token context window.
+Both support a 1M-token context window.
 
 ### Turn spawn args
 
-Goodboy spawns gemini non-interactively:
+Goodboy spawns `agy` non-interactively:
 
 ```
-gemini -m <MODEL> -p <PROMPT>
+agy -p <PROMPT> --model <MODEL> --sandbox
 ```
 
-The working directory is set on the spawned process; gemini-cli has no `--cwd` flag yet. There is no stable structured JSON output today, so the parser treats each stdout line as an `assistant_text` delta and is forward-compatible with a future `--output-format json` mode.
+`--sandbox` is replaced by `--dangerously-skip-permissions` under bypass permission mode. The working directory is set on the spawned process. `agy` has no stable structured JSON output, so the parser treats each stdout line as an `assistant_text` delta; per-turn token usage is unavailable in headless mode, so cost is estimated from per-token pricing.
 
 ### Auth detection
 
-gemini-cli does not ship a stable `auth status` subcommand. Goodboy probes a few candidates (`gemini auth status`, `gemini whoami`) and falls back to reading the email claim from `~/.gemini/oauth_creds.json` as ground truth. If the providers panel shows "not logged in" after a successful browser flow, click **refresh** so the file check runs again.
+`agy` has no stable `auth status` subcommand. Goodboy reads `~/.gemini/antigravity-cli/` directly as ground truth: an email claim in a session file populates the identity, and any session file marks the provider connected. API-key auth leaves no session directory and is surfaced as connected by the credential layer. If the providers panel shows "not logged in" after a successful login, click **refresh** so the file check runs again.
 
 ---
 
@@ -265,15 +267,24 @@ OpenRouter has no OAuth flow. Clicking **Disconnect** in the providers panel cal
 
 ---
 
+## Defaults and task models
+
+Provider Studio has a **Defaults** entry (Configuration section of the rail) that owns workspace-level provider configuration:
+
+- **Default provider**: the provider new sessions start on. Only connected providers are selectable.
+- **Task models**: which provider and model run each auxiliary operation — summaries, branch names, planning, agent titles, PR and MR drafts. Each row defaults to **Auto** (the cheapest model of the default provider, shown with a recommended tag); picking a concrete provider + model pins that operation to it. Preferences persist per workspace (`workspaces.task_models`) and resolve through `resolveTaskModel` in `@goodboy/core`.
+
+Chat turns are not affected: per-agent model overrides and the session default keep governing conversation turns.
+
 ## Multi-account
 
 A common setup: Claude Pro on `personal@example.com` and Claude Team on `work@example.com`. Each session in Goodboy targets one active identity per provider.
 
-The **providers panel** (Settings → Providers) shows the currently authenticated identity (email or username) for each connected CLI. Verify this before starting a session — the displayed identity is the account that will be billed for every turn.
+**Provider Studio** (footer → Providers) shows the currently authenticated identity (email or username) for each connected CLI. Verify this before starting a session — the displayed identity is the account that will be billed for every turn.
 
 ### How to switch accounts
 
-1. Open **Settings → Providers**.
+1. Open **Provider Studio** from the footer.
 2. Click **disconnect** next to the provider you want to switch.
 3. Complete the logout in the terminal that opens.
 4. Click **connect** for the same provider.

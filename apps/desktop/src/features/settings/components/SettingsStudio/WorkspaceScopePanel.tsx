@@ -4,17 +4,13 @@ import type {
   GhTokenStatus,
   GitlabIntegrationConfig,
   LinearIntegrationConfig,
-  ProviderId,
   SentryIntegrationConfig,
   VerbosityLevel,
   WorkspaceId,
   WorkspaceIntegration,
 } from '@goodboy/types';
-import { DEFAULT_SESSION_PROVIDER_PREFERENCE } from '@goodboy/types';
-import { Button, FieldRow, cn } from '@goodboy/ui';
-import { Check, GitBranch, Loader2, Unplug } from 'lucide-react';
-import { PROVIDER_LABEL } from '../../../../features/chat/utils/chat-constants';
-import { ProviderChip } from '../../../../features/providers/components/ProviderChip';
+import { Button, FieldRow, ScrollFade, cn } from '@goodboy/ui';
+import { Check, GitBranch, Unplug } from 'lucide-react';
 import { SkillsPanel } from '../../../../features/skills/components/SkillsPanel';
 import { ScriptsPanel } from '../../../../features/scripts';
 import { VerbositySelect } from '../../../../features/session/components/VerbositySelect';
@@ -36,23 +32,12 @@ type Props = {
   readonly requestClose: () => void;
 };
 
-const WORKSPACE_PROVIDER_OPTIONS: ReadonlyArray<ProviderId> = [
-  'anthropic',
-  'cursor',
-  'codex',
-  'gemini',
-  'openrouter',
-];
-
 export const WorkspaceScopePanel = ({ workspaceId, initialSection, requestClose }: Props) => {
   const loadSetting = useAppStore((s) => s.loadSetting);
   const saveSetting = useAppStore((s) => s.saveSetting);
   const disconnect = useAppStore((s) => s.deleteWorkspace);
   const wsOverrides = useAppStore((s) => s.workspaceOverrides[workspaceId] ?? null);
   const storeSetWorkspaceOverrides = useAppStore((s) => s.setWorkspaceOverrides);
-  const connectedProviderIds = useAppStore(
-    useShallow((s) => s.providers.filter((p) => p.connection === 'connected').map((p) => p.id)),
-  );
   const { showToast } = useToast();
 
   const [branchPrefix, setBranchPrefix] = useState(DEFAULT_BRANCH_PREFIX);
@@ -65,8 +50,6 @@ export const WorkspaceScopePanel = ({ workspaceId, initialSection, requestClose 
   const anchorsRef = useRef<Record<string, HTMLDivElement | null>>({});
 
   const verbosity = wsOverrides?.defaultVerbosity ?? 'normal';
-  const defaultProvider =
-    wsOverrides?.defaultProviderId ?? DEFAULT_SESSION_PROVIDER_PREFERENCE.defaultProvider;
   const scoutFanout = wsOverrides?.scoutFanout ?? false;
 
   useEffect(() => {
@@ -86,7 +69,6 @@ export const WorkspaceScopePanel = ({ workspaceId, initialSection, requestClose 
 
   const persistOverrides = async (
     partial: Partial<{
-      defaultProviderId: ProviderId | null;
       defaultVerbosity: VerbosityLevel;
       scoutFanout: boolean;
     }>,
@@ -102,6 +84,7 @@ export const WorkspaceScopePanel = ({ workspaceId, initialSection, requestClose 
         parallelEnabled: wsOverrides?.parallelEnabled ?? null,
         defaultVerbosity: verbosity,
         providerBindings: wsOverrides?.providerBindings ?? null,
+        taskModels: wsOverrides?.taskModels ?? null,
         scoutFanout,
         ...partial,
       });
@@ -157,7 +140,7 @@ export const WorkspaceScopePanel = ({ workspaceId, initialSection, requestClose 
   };
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col overflow-y-auto px-8 py-6">
+    <ScrollFade className="h-full w-full" viewportClassName="px-5 py-5">
       <div className="mx-auto flex w-full max-w-2xl flex-col">
         <div className="flex flex-col divide-y divide-border-soft/50">
           <FieldRow label="Branch prefix" help="Prefixes every new session branch.">
@@ -186,32 +169,6 @@ export const WorkspaceScopePanel = ({ workspaceId, initialSection, requestClose 
                 )}
               />
               <span className="font-mono text-sm text-muted-foreground/40">/&lt;slug&gt;</span>
-            </div>
-          </FieldRow>
-
-          <FieldRow label="Default provider" help="New sessions start on it and can override it.">
-            <div className="flex flex-wrap justify-end gap-1">
-              {WORKSPACE_PROVIDER_OPTIONS.map((id) => (
-                <ProviderChip
-                  key={id}
-                  id={id}
-                  selected={defaultProvider === id}
-                  disabled={busy}
-                  onClick={() =>
-                    void persistOverrides(
-                      { defaultProviderId: id },
-                      `default provider set to ${PROVIDER_LABEL[id] ?? id}`,
-                    )
-                  }
-                  trailing={
-                    connectedProviderIds.includes(id) ? null : (
-                      <span className="text-[9px] uppercase tracking-wide text-warning">
-                        offline
-                      </span>
-                    )
-                  }
-                />
-              ))}
             </div>
           </FieldRow>
 
@@ -287,7 +244,7 @@ export const WorkspaceScopePanel = ({ workspaceId, initialSection, requestClose 
                   onClick={() => setConfirmDisconnect(true)}
                   disabled={disconnecting}
                 >
-                  <Unplug size={13} aria-hidden className="mr-1.5" />
+                  <Unplug size={13} aria-hidden />
                   Disconnect
                 </Button>
               ) : (
@@ -305,15 +262,13 @@ export const WorkspaceScopePanel = ({ workspaceId, initialSection, requestClose 
                     size="sm"
                     onClick={() => void onDisconnect()}
                     disabled={disconnecting}
+                    className={disconnecting ? 'animate-border-pulse' : undefined}
                   >
                     {disconnecting ? (
-                      <>
-                        <Loader2 size={12} className="mr-1.5 animate-spin" aria-hidden />
-                        Disconnecting…
-                      </>
+                      'Disconnecting…'
                     ) : (
                       <>
-                        <Check size={12} aria-hidden className="mr-1.5" />
+                        <Check size={12} aria-hidden />
                         Confirm
                       </>
                     )}
@@ -326,7 +281,7 @@ export const WorkspaceScopePanel = ({ workspaceId, initialSection, requestClose 
 
         {error ? <p className="pt-4 text-xs text-danger">{error}</p> : null}
       </div>
-    </div>
+    </ScrollFade>
   );
 };
 

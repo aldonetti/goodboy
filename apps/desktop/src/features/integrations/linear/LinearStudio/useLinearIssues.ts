@@ -115,14 +115,16 @@ export const resolveIssueSessions = (
   issues: ReadonlyArray<LinearIssue>,
   sessions: ReadonlyArray<Session>,
   sessionBranches: Readonly<Record<string, string>>,
-  sessionExternalTasks: Readonly<Record<string, SessionExternalTask>>,
+  sessionExternalTasks: Readonly<Record<string, ReadonlyArray<SessionExternalTask>>>,
   sessionPr: ReadonlyMap<string, SessionPrRef>,
 ): Map<string, SessionId> => {
   const byIssue = new Map<string, SessionId>();
   for (const session of sessions) {
-    const task = sessionExternalTasks[session.id];
-    if (task && task.provider === 'linear' && !byIssue.has(task.externalId)) {
-      byIssue.set(task.externalId, session.id);
+    const tasks = sessionExternalTasks[session.id] ?? [];
+    for (const task of tasks) {
+      if (task.provider === 'linear' && !byIssue.has(task.externalId)) {
+        byIssue.set(task.externalId, session.id);
+      }
     }
   }
   for (const issue of issues) {
@@ -144,7 +146,7 @@ export type UseLinearIssues = {
   readonly refetch: () => void;
 };
 
-export const useLinearIssues = (workspaceId: WorkspaceId): UseLinearIssues => {
+export const useLinearIssues = (workspaceId: WorkspaceId, isEnabled = true): UseLinearIssues => {
   const sessions = useSessions();
   const sessionExternalTasks = useAppStore((s) => s.sessionExternalTasks);
   const sessionBranches = useAppStore((s) => s.sessionBranches);
@@ -154,6 +156,12 @@ export const useLinearIssues = (workspaceId: WorkspaceId): UseLinearIssues => {
   const [error, setError] = useState<string | null>(null);
 
   const fetchIssues = useCallback(async () => {
+    if (!isEnabled) {
+      setIssues([]);
+      setLoading(false);
+      setError(null);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -164,7 +172,7 @@ export const useLinearIssues = (workspaceId: WorkspaceId): UseLinearIssues => {
     } finally {
       setLoading(false);
     }
-  }, [workspaceId]);
+  }, [isEnabled, workspaceId]);
 
   useEffect(() => {
     void fetchIssues();

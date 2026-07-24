@@ -7,7 +7,9 @@ import type {
   ProviderUsage,
   TurnEvent,
 } from '@goodboy/types';
+import { isOpenQuestionAnswerText } from '@goodboy/core';
 import { decodeAuthRequiredMessage } from '../turn';
+import { isWorkflowKickoff, parseWorkflowKickoff } from './parse-workflow-kickoff';
 
 export type TranscriptItem =
   | {
@@ -41,8 +43,21 @@ export type TranscriptItem =
       fromStep: { ordinal: number; name: string };
       toStep: { ordinal: number; name: string };
       carryForwardContext: string;
+      degraded?: true;
+      durationMs?: number;
       at: string;
     }
+  | {
+      kind: 'workflow_kickoff';
+      key: string;
+      goal: string;
+      instructions: string;
+      marker: string;
+      raw: string;
+      parsed: boolean;
+      at: IsoDateTime;
+    }
+  | { kind: 'oq_answer'; key: string }
   | { kind: 'done'; key: string }
   | {
       kind: 'permission_request';
@@ -114,6 +129,24 @@ export const reduceTranscript = (
 
     switch (event.kind) {
       case 'user_text':
+        if (isOpenQuestionAnswerText(event.text)) {
+          items.push({ kind: 'oq_answer', key: `oq-answer-${i}` });
+          break;
+        }
+        if (isWorkflowKickoff(event.text)) {
+          const parsed = parseWorkflowKickoff(event.text);
+          items.push({
+            kind: 'workflow_kickoff',
+            key: `kickoff-${i}`,
+            goal: parsed.goal,
+            instructions: parsed.instructions,
+            marker: parsed.marker,
+            raw: event.text,
+            parsed: parsed.parsed,
+            at: event.at,
+          });
+          break;
+        }
         items.push({
           kind: 'user_text',
           key: `user-${i}`,
@@ -196,6 +229,8 @@ export const reduceTranscript = (
           fromStep: event.fromStep,
           toStep: event.toStep,
           carryForwardContext: event.carryForwardContext,
+          degraded: event.degraded,
+          durationMs: event.durationMs,
           at: event.at,
         });
         break;

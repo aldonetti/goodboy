@@ -6,7 +6,7 @@ import type {
   SessionStage,
   SessionViewPrefs,
 } from '@goodboy/types';
-import type { SessionGithubState } from '../../store';
+import type { SessionGithubState } from '../../types';
 import { PR_GROUP_ORDER, STAGE_ORDER, type GroupedSessions } from './types';
 
 function compareStrLocale(a: string, b: string): number {
@@ -44,6 +44,9 @@ function prBucket(github: SessionGithubState | undefined): SessionPrGroup {
   }
   if (pr.state === 'merged') {
     return 'merged';
+  }
+  if (pr.state === 'queued') {
+    return 'queued';
   }
   if (pr.isDraft) {
     return 'draft';

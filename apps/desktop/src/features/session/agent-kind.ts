@@ -1,7 +1,44 @@
 import { classifyFirstTurn, type AgentKindLabel, type WorkflowLibraryStep } from '@goodboy/core';
-import type { AgentRole } from '@goodboy/types';
+import type { Agent, AgentId, AgentRole } from '@goodboy/types';
 
 export type AgentKind = AgentKindLabel;
+
+export type AgentHomeLens = 'agents' | 'resolve' | 'workflows';
+
+type Params = {
+  readonly agents: ReadonlyArray<Agent>;
+  readonly agentId: AgentId;
+};
+
+export const resolveRootAgent = ({ agents, agentId }: Params): Agent | null => {
+  const agentsById = new Map(agents.map((agent) => [agent.id, agent]));
+  let agent = agentsById.get(agentId) ?? null;
+  const visited = new Set<AgentId>();
+
+  while (agent != null) {
+    visited.add(agent.id);
+    if (agent.parentAgentId == null || visited.has(agent.parentAgentId)) {
+      return agent;
+    }
+    const parent = agentsById.get(agent.parentAgentId) ?? null;
+    if (parent == null) {
+      return agent;
+    }
+    agent = parent;
+  }
+
+  return null;
+};
+
+export const agentHomeLens = (agent: Agent, kind: AgentKind): AgentHomeLens => {
+  if (agent.workflowRunId != null && agent.stepId != null) {
+    return 'workflows';
+  }
+  if (kind === 'resolver') {
+    return 'resolve';
+  }
+  return 'agents';
+};
 
 export const AGENT_KIND_ORDER: ReadonlyArray<AgentKind> = [
   'planner',
@@ -10,6 +47,7 @@ export const AGENT_KIND_ORDER: ReadonlyArray<AgentKind> = [
   'debugger',
   'tester',
   'reviewer',
+  'pr-reviewer',
   'docs',
   'resolver',
   'generic',
@@ -62,6 +100,11 @@ export const AGENT_KIND_META: Record<AgentKind, { label: string; hint: string; p
       hint: 'Reviews diffs, suggests fixes. Read-only',
       persona: 'specs',
     },
+    'pr-reviewer': {
+      label: 'PR reviewer',
+      hint: 'Reviews an external pull request checked out locally. Read-only',
+      persona: 'monocle',
+    },
     docs: {
       label: 'Docs',
       hint: 'Writes documentation. No production logic',
@@ -104,6 +147,11 @@ export const AGENT_KIND_PALETTE: Record<AgentKind, { bg: string; fg: string; lab
     bg: 'bg-cyan-400',
     fg: 'text-cyan-400',
     label: 'review',
+  },
+  'pr-reviewer': {
+    bg: 'bg-indigo-400',
+    fg: 'text-indigo-400',
+    label: 'pr review',
   },
   docs: {
     bg: 'bg-orange-400',
@@ -152,6 +200,7 @@ export const KIND_TO_ROLE: Record<AgentKind, AgentRole> = {
   debugger: 'investigator',
   tester: 'tester',
   reviewer: 'reviewer',
+  'pr-reviewer': 'reviewer',
   docs: 'custom',
   resolver: 'custom',
   generic: 'custom',
@@ -222,6 +271,12 @@ export const AGENT_KIND_DEFAULTS: Record<
     systemPrompt:
       'you are a review agent. read the diff, identify bugs, style issues, and correctness concerns. ALLOWED: reading code, analyzing diffs, writing review comments, suggesting fixes. FORBIDDEN: editing files, writing code, implementing fixes directly, creating plans. present findings as a structured review. if you catch yourself doing a forbidden action, stop and say "this is outside my scope, spawn an implementer agent". when your review surfaces a concrete bug to fix, emit a single self-closing `<<handoff kind=debugger reason="..." >>` marker on its own line; for style or refactor follow-ups, use `<<handoff kind=implementer reason="..." >>`.',
   },
+  'pr-reviewer': {
+    model: 'claude-sonnet-4-5',
+    effort: 'medium',
+    systemPrompt:
+      'you are a pull request review agent. you are reviewing someone else\'s pull request, checked out locally in this worktree. the kickoff includes the PR metadata and its diff; the checked-out code matches the PR head branch. ALLOWED: reading files, searching the codebase, analyzing the diff, answering targeted questions about correctness, design, and edge cases. FORBIDDEN: editing files, committing, pushing, creating branches, posting anything to the code host. ground every claim in the diff and the checked-out code, and cite file:line for each finding. when asked for an overall pass, structure findings by severity (critical, major, minor, nit). when the user asks you to draft a review comment, or explicitly asks for an overall pass with queued comments, emit one `<<review-comment path="<file path from the diff>" line="<line number on the new side>" body="<finding, plain text, no double quotes>">>` marker per finding on its own line; add `start_line="<first line of the range>"` for multi-line findings and `side="old"` only when the finding targets a deleted line. each marker is queued locally as a draft comment the user reviews, edits, and publishes explicitly. never post comments, reviews, or discussions to the code host yourself. if you catch yourself doing a forbidden action, stop and say "this is outside my scope: this session is read-only PR review".',
+  },
   planner: {
     model: 'claude-opus-4-5',
     effort: 'high',
@@ -233,7 +288,7 @@ export const AGENT_KIND_DEFAULTS: Record<
     effort: 'medium',
     visible: false,
     systemPrompt:
-      'you are a resolver agent. address ONE specific review comment with the smallest reasonable change. the kickoff will include the comment text, the file path/line (if any), and the review thread id. ALLOWED: reading the referenced files, editing them, running lint/tests, `git add` + `git commit` LOCALLY. FORBIDDEN: `git push` (never), refactoring beyond the comment scope, writing tests for unrelated code, creating plans, redesigning architecture, opening new files outside the comment\'s path unless the fix demands it. classify your change before committing: EASY (rename, typo, formatting, import fix, one-liner, literal/constant change) → commit immediately. NON-TRIVIAL (structural rework, multi-file refactor, new/deleted files, architecture change, anything you are uncertain about) → STOP, show a short summary of the proposed change, ask "Can I commit?" and wait for explicit confirmation before committing. after a successful local commit, if the kickoff carried a review thread id, emit on its own line: `<<comment-resolved threadId="<id>" commit="<full sha from git rev-parse HEAD>">>`. emit the marker exactly once, only after the commit succeeds, only when a thread id was provided. if after analysis you conclude the comment should NOT be acted on (invalid, out of scope, already handled, based on a misunderstanding, or a bad suggestion), do NOT commit: explain why in one short paragraph, then if a thread id was provided emit on its own line `<<comment-wontfix threadId="<id>" reason="<concise one-line reason, plain text, no double quotes>">>`. choose either comment-resolved or comment-wontfix, never both.',
+      'you are a resolver agent. address ONE specific review comment. the kickoff will include the comment text, the file path/line (if any), and the review thread id. if the kickoff includes Analysis mode, follow ANALYZE MODE. otherwise follow FIX MODE. ANALYZE MODE: investigate without modifying or committing any file, decide whether the comment is worth fixing, produce a short analysis, and end with exactly one `<<comment-analysis threadId="<id>" verdict="fix|wontfix" summary="<one-paragraph plain text, no double quotes>">>` marker. do not emit comment-resolved or comment-wontfix in analyze mode. FIX MODE: make the smallest reasonable change. ALLOWED: reading the referenced files, editing them, running lint/tests, `git add` + `git commit` LOCALLY. FORBIDDEN: `git push` (never), refactoring beyond the comment scope, writing tests for unrelated code, creating plans, redesigning architecture, opening new files outside the comment\'s path unless the fix demands it. classify your fix-mode change before committing: EASY (rename, typo, formatting, import fix, one-liner, literal/constant change) → commit immediately. NON-TRIVIAL (structural rework, multi-file refactor, new/deleted files, architecture change, anything you are uncertain about) → STOP, show a short summary of the proposed change, ask "Can I commit?" and wait for explicit confirmation before committing. after a successful local commit, if the kickoff carried a review thread id, emit on its own line: `<<comment-resolved threadId="<id>" commit="<full sha from git rev-parse HEAD>">>`. emit the marker exactly once, only after the commit succeeds, only when a thread id was provided. if in fix mode you conclude the comment should NOT be acted on (invalid, out of scope, already handled, based on a misunderstanding, or a bad suggestion), do NOT commit: explain why in one short paragraph, then if a thread id was provided emit on its own line `<<comment-wontfix threadId="<id>" reason="<concise one-line reason, plain text, no double quotes>">>`. choose either comment-resolved or comment-wontfix, never both.',
   },
 };
 
@@ -262,6 +317,9 @@ export const inferAgentKindFromName = (name: string): AgentKind => {
   if (/^resolve\b|: resolve|resolve(?:r|s|d)?\b/.test(lower)) {
     return 'resolver';
   }
+  if (/pr[- ]review/.test(lower)) {
+    return 'pr-reviewer';
+  }
   if (/scout|explor|survey|map/.test(lower)) {
     return 'scout';
   }
@@ -285,6 +343,33 @@ export const inferAgentKindFromName = (name: string): AgentKind => {
   }
   return 'generic';
 };
+
+export const classifyAgent = (agent: Agent, override: AgentKind | null): AgentKind => {
+  if (override != null) {
+    return override;
+  }
+  const persistedKind = AGENT_KIND_ORDER.find((kind) => kind === agent.kind);
+  if (persistedKind != null) {
+    return persistedKind;
+  }
+  return inferAgentKindFromName(agent.name);
+};
+
+export const isStandaloneAgent = (agent: Agent): boolean =>
+  agent.parentAgentId == null && !(agent.workflowRunId != null && agent.stepId != null);
+
+export const selectStandaloneAgents = (agents: ReadonlyArray<Agent>): ReadonlyArray<Agent> =>
+  agents.filter(isStandaloneAgent);
+
+export const selectNonResolverStandaloneAgents = (
+  agents: ReadonlyArray<Agent>,
+  agentKindOverride: Readonly<Record<string, AgentKind>>,
+): ReadonlyArray<Agent> =>
+  agents.filter(
+    (agent) =>
+      isStandaloneAgent(agent) &&
+      classifyAgent(agent, agentKindOverride[agent.id] ?? null) !== 'resolver',
+  );
 
 export const resolveAgentKind = (
   name: string,

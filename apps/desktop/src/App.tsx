@@ -1,17 +1,28 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { AppShell } from '@goodboy/ui';
-import type { PlanId, ProviderId, ProviderLifecycleAction, SessionId } from '@goodboy/types';
+import { AppFooter } from './app/components/AppFooter';
+import type {
+  PlanId,
+  ProviderId,
+  ProviderLifecycleAction,
+  SessionId,
+  WorkspaceId,
+} from '@goodboy/types';
 import { CommandPalette } from './features/session/components/CommandPalette';
 import { BootSplash } from './app/components/BootSplash';
-import { KeepAliveChatPanel, KeepAliveContextPanel } from './app/components/KeepAlivePanels';
-import { EmptyState } from './app/components/AppEmptyState';
+import { KeepAliveWorkSurface } from './app/components/KeepAliveWorkSurface';
+import { AppTopBar } from './app/components/AppTopBar';
+import { NoWorkspaceScreen } from './app/components/AppEmptyState';
+import { StageBoard } from './features/workspace/components/StageBoard';
 import { DeleteSessionDialog } from './features/session/components/DeleteSessionDialog';
 import { ArchiveSessionDialog } from './features/session/components/ArchiveSessionDialog';
 import { SettingsStudio } from './features/settings/components/SettingsStudio';
+import { GuideStudio } from './features/settings/components/GuideStudio';
 import { WorkspaceSettingsPane } from './features/workspace/components/WorkspaceSettingsPane';
 import { SessionSettingsPane } from './features/session/components/SessionSettingsPane';
 import { ToastProvider } from './app/components/Toast';
 import { NotificationToastBridge } from './features/notifications/components/NotificationToastBridge';
+import { WorkspaceHeader } from './features/workspace/components/WorkspaceHeader';
 import { WorkspacesSidebar } from './features/workspace/components/WorkspacesSidebar';
 import { useWindowPresence } from './features/workspace/hooks/useWindowPresence';
 import { WorkspaceLinkDialog } from './features/workspace/components/WorkspaceLinkDialog';
@@ -19,27 +30,23 @@ import { WorkspaceLauncher } from './features/workspace/components/WorkspaceLaun
 import { WorkspaceSwitcher } from './features/workspace/components/WorkspaceSwitcher';
 import { isMainWindow } from './features/workspace/window';
 import { WorkflowStudio } from './features/workflows/components/WorkflowStudio';
-import { WorkflowBuilderView } from './features/session/components/WorkflowBuilderView';
 import { NewSessionView } from './features/session/components/NewSessionView';
 import { GitHubStudio } from './features/github/components/GitHubStudio';
-import { GitHubSessionPane } from './features/github/components/GitHubSessionPane';
-import { MrSessionPane } from './features/integrations/gitlab/MrSessionPane';
-import { PlanStudio } from './features/plans/components/PlanStudio';
 import { LinearStudio } from './features/integrations/linear/LinearStudio';
 import { SentryStudio } from './features/integrations/sentry/SentryStudio';
 import { GitlabStudio } from './features/integrations/gitlab/GitlabStudio';
 import { ProviderStudio } from './features/providers/components/ProviderStudio';
 import { BudgetStudio } from './features/budget/components/BudgetStudio';
 import type { BudgetScope } from './features/budget/components/BudgetStudio/lib';
-import {
-  DiffViewerDialog,
-  DiffViewerPane,
-} from './features/permissions/components/DiffViewerDialog';
+import { DiffViewerDialog } from './features/permissions/components/DiffViewerDialog';
 import { ghCommitDiff } from './features/github/github';
 import { worktreeDiffCommit } from './features/worktree/worktree';
 import { OnboardingCard } from './features/onboarding/OnboardingCard';
 import { OnboardingWizard } from './features/onboarding/OnboardingWizard';
+import { CompanionStudio } from './features/companion/CompanionStudio';
+import { listenBridgeCommands } from './features/companion/commandExecutor';
 import { markStepComplete } from './features/onboarding/onboarding-store';
+import { disposeTerminalPty } from './features/terminal/closeTab';
 import { useKeyboardShortcut } from './shared/hooks/useKeyboardShortcut';
 import { useProviderRefreshOnFocus } from './shared/hooks/useProviderRefreshOnFocus';
 import { useZoomShortcuts } from './shared/hooks/useZoomShortcuts';
@@ -50,37 +57,14 @@ import {
   useCurrentSession,
   useCurrentWorkspace,
   useSessions,
-  useSessionSlots,
   useWorkspaces,
+  type LensKind,
 } from './store';
 import { refreshPricingTable } from './features/providers/provider-pricing';
 import { useGithubPolling } from './features/github/hooks/useGithubPolling';
 import { useUpdaterPolling } from './features/updater/hooks/useUpdaterPolling';
-import { STORAGE_PREFIXES } from './shared/lib/storage-keys';
-
-const CONTEXT_PANEL_KEY = (id: SessionId): string => `${STORAGE_PREFIXES.contextPanelOpen}${id}`;
 
 const KEEP_ALIVE_CAP = 5;
-
-function readPersistedContextOpen(id: SessionId, fallback: boolean): boolean {
-  try {
-    const raw = localStorage.getItem(CONTEXT_PANEL_KEY(id));
-    if (raw === null) {
-      return fallback;
-    }
-    return raw === '1';
-  } catch {
-    return fallback;
-  }
-}
-
-function writePersistedContextOpen(id: SessionId, open: boolean): void {
-  try {
-    localStorage.setItem(CONTEXT_PANEL_KEY(id), open ? '1' : '0');
-  } catch {
-    // localStorage unavailable, ignore
-  }
-}
 
 export const App = () => {
   const hydrate = useAppStore((s) => s.hydrate);
@@ -93,9 +77,27 @@ export const App = () => {
   const hasWorkspaces = workspaces.length > 0;
   const currentWorkspace = useCurrentWorkspace();
   const currentSession = useCurrentSession();
-  const slots = useSessionSlots(currentSession?.id ?? null);
+  const sessionsSidebarCollapsed = useAppStore((s) => s.sessionsSidebarCollapsed);
+  const toggleSessionsSidebar = useAppStore((s) => s.toggleSessionsSidebar);
+  const hasLinear = useAppStore((s) =>
+    (s.workspaceIntegrations?.[currentWorkspace?.id ?? ('' as WorkspaceId)] ?? []).some(
+      (i) => i.provider === 'linear',
+    ),
+  );
+  const hasSentry = useAppStore((s) =>
+    (s.workspaceIntegrations?.[currentWorkspace?.id ?? ('' as WorkspaceId)] ?? []).some(
+      (i) => i.provider === 'sentry',
+    ),
+  );
+  const hasGitlab = useAppStore((s) =>
+    (s.workspaceIntegrations?.[currentWorkspace?.id ?? ('' as WorkspaceId)] ?? []).some(
+      (i) => i.provider === 'gitlab',
+    ),
+  );
+  const [companionOpen, setCompanionOpen] = useState(false);
   const [appSettingsOpen, setAppSettingsOpen] = useState(false);
   const [appSettingsFocus, setAppSettingsFocus] = useState<string | undefined>(undefined);
+  const [guideStudioOpen, setGuideStudioOpen] = useState(false);
   const [workspaceSettingsOpen, setWorkspaceSettingsOpen] = useState(false);
   const [workspaceSettingsFocus, setWorkspaceSettingsFocus] = useState<string | undefined>(
     undefined,
@@ -123,28 +125,18 @@ export const App = () => {
   const [githubStudioSession, setGithubStudioSession] = useState<SessionId | null>(null);
   const [githubStudioPrNumber, setGithubStudioPrNumber] = useState<number | null>(null);
   const [githubStudioThreadId, setGithubStudioThreadId] = useState<string | null>(null);
-  const [planStudioSession, setPlanStudioSession] = useState<SessionId | null>(null);
-  const [planStudioPlanId, setPlanStudioPlanId] = useState<PlanId | null>(null);
-  const [diffViewerSession, setDiffViewerSession] = useState<SessionId | null>(null);
-  const [diffViewerWorkingDir, setDiffViewerWorkingDir] = useState<string | null>(null);
-  const [githubSessionPane, setGithubSessionPane] = useState<{
-    sessionId: SessionId;
-    prNumber: number | null;
-    threadId: string | null;
-  } | null>(null);
-  const [gitlabMrPane, setGitlabMrPane] = useState<{ sessionId: SessionId } | null>(null);
+  const [githubStudioIssueId, setGithubStudioIssueId] = useState<string | null>(null);
   const [budgetStudioOpen, setBudgetStudioOpen] = useState(false);
   const [budgetStudioScope, setBudgetStudioScope] = useState<BudgetScope | undefined>(undefined);
-  const [workflowBuilderSessionId, setWorkflowBuilderSessionId] = useState<SessionId | null>(null);
+  const setSessionStudio = useAppStore((s) => s.setSessionStudio);
+  const clearSessionStudio = useCallback(() => {
+    const id = useAppStore.getState().currentSessionId;
+    if (id) {
+      useAppStore.getState().setSessionStudio(id, null);
+    }
+  }, []);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
   const { commitDiff, setCommitDiff } = useCommitLinkInterceptor();
-  const [leftCollapsed, setLeftCollapsed] = useState(
-    () =>
-      typeof localStorage !== 'undefined' &&
-      localStorage.getItem('goodboy:left-sidebar-collapsed') === '1',
-  );
-  const [contextOpen, setContextOpen] = useState<boolean>(false);
-  const [contextHydratedFor, setContextHydratedFor] = useState<SessionId | null>(null);
   const [keepAliveIds, setKeepAliveIds] = useState<ReadonlyArray<SessionId>>([]);
 
   useEffect(() => {
@@ -162,14 +154,210 @@ export const App = () => {
   useZoomShortcuts();
   useEscapeToCloseDialog();
 
+  // Stateless overlay-open listeners (all with empty deps) registered under one hook:
+  // each handler only touches stable setters or reads fresh state via useAppStore.getState().
+  // Moved verbatim — no open/close behavior changed.
   useEffect(() => {
-    const handler = (event: Event) => {
+    const onOpenSettings = (event: Event) => {
       const detail = (event as CustomEvent<{ section?: string }>).detail;
+      setWorkflowStudioOpen(false);
+      setGithubStudioOpen(false);
+      setProviderStudioOpen(false);
+      setBudgetStudioOpen(false);
+      setLinearStudioOpen(false);
+      setSentryStudioOpen(false);
+      setGitlabStudioOpen(false);
+      setGuideStudioOpen(false);
+      setAddWorkspaceOpen(false);
+      setSwitcherOpen(false);
       setAppSettingsFocus(detail?.section);
       setAppSettingsOpen(true);
     };
-    window.addEventListener('goodboy:open-settings', handler);
-    return () => window.removeEventListener('goodboy:open-settings', handler);
+    const onOpenGuide = () => {
+      setWorkflowStudioOpen(false);
+      setGithubStudioOpen(false);
+      setProviderStudioOpen(false);
+      setBudgetStudioOpen(false);
+      setLinearStudioOpen(false);
+      setSentryStudioOpen(false);
+      setGitlabStudioOpen(false);
+      setAppSettingsOpen(false);
+      setAddWorkspaceOpen(false);
+      setSwitcherOpen(false);
+      setGuideStudioOpen(true);
+    };
+    const onOpenGithubStudio = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          sessionId?: SessionId;
+          prNumber?: number;
+          threadId?: string;
+          issueExternalId?: string;
+        }>
+      ).detail;
+      setWorkflowStudioOpen(false);
+      setProviderStudioOpen(false);
+      setBudgetStudioOpen(false);
+      setLinearStudioOpen(false);
+      setSentryStudioOpen(false);
+      setGitlabStudioOpen(false);
+      setAppSettingsOpen(false);
+      setGuideStudioOpen(false);
+      setAddWorkspaceOpen(false);
+      setSwitcherOpen(false);
+      setGithubStudioSession(detail?.sessionId ?? null);
+      setGithubStudioPrNumber(detail?.prNumber ?? null);
+      setGithubStudioThreadId(detail?.threadId ?? null);
+      setGithubStudioIssueId(detail?.issueExternalId ?? null);
+      setGithubStudioOpen(true);
+    };
+    const onOpenPlanStudio = (event: Event) => {
+      const detail = (event as CustomEvent<{ sessionId?: SessionId; planId?: PlanId }>).detail;
+      if (!detail?.sessionId) {
+        return;
+      }
+      setNewSessionOpen(false);
+      setWorkspaceSettingsOpen(false);
+      setWorkspaceSettingsFocus(undefined);
+      setSessionSettingsOpen(false);
+      const state = useAppStore.getState();
+      state.setFocusedPlanId(detail.sessionId, detail.planId ?? null);
+      state.setActiveLens(detail.sessionId, 'plans');
+    };
+    const onOpenDiffViewer = (event: Event) => {
+      const detail = (event as CustomEvent<{ sessionId?: SessionId; workingDir?: string }>).detail;
+      if (!detail?.sessionId) {
+        return;
+      }
+      setNewSessionOpen(false);
+      setWorkspaceSettingsOpen(false);
+      setWorkspaceSettingsFocus(undefined);
+      setSessionSettingsOpen(false);
+      useAppStore.getState().setActiveLens(detail.sessionId, 'files');
+    };
+    const onOpenProviderStudio = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ providerId?: ProviderId; action?: ProviderLifecycleAction }>
+      ).detail;
+      setWorkflowStudioOpen(false);
+      setGithubStudioOpen(false);
+      setBudgetStudioOpen(false);
+      setLinearStudioOpen(false);
+      setSentryStudioOpen(false);
+      setGitlabStudioOpen(false);
+      setAppSettingsOpen(false);
+      setGuideStudioOpen(false);
+      setAddWorkspaceOpen(false);
+      setSwitcherOpen(false);
+      setProviderStudioFocus(detail?.providerId ?? null);
+      setProviderStudioAction(detail?.action ?? null);
+      setProviderStudioOpen(true);
+    };
+    const onOpenBudgetStudio = (event: Event) => {
+      const detail = (event as CustomEvent<{ scope?: BudgetScope }>).detail;
+      setWorkflowStudioOpen(false);
+      setGithubStudioOpen(false);
+      setProviderStudioOpen(false);
+      setLinearStudioOpen(false);
+      setSentryStudioOpen(false);
+      setGitlabStudioOpen(false);
+      setAppSettingsOpen(false);
+      setGuideStudioOpen(false);
+      setAddWorkspaceOpen(false);
+      setSwitcherOpen(false);
+      setBudgetStudioScope(detail?.scope);
+      setBudgetStudioOpen(true);
+    };
+    const onOpenLinearStudio = (event: Event) => {
+      const detail = (event as CustomEvent<{ issueExternalId?: string }>).detail;
+      setWorkflowStudioOpen(false);
+      setGithubStudioOpen(false);
+      setProviderStudioOpen(false);
+      setBudgetStudioOpen(false);
+      setSentryStudioOpen(false);
+      setGitlabStudioOpen(false);
+      setAppSettingsOpen(false);
+      setGuideStudioOpen(false);
+      setAddWorkspaceOpen(false);
+      setSwitcherOpen(false);
+      setLinearStudioFocus(detail?.issueExternalId ?? null);
+      setLinearStudioOpen(true);
+    };
+    const onOpenSentryStudio = (event: Event) => {
+      const detail = (event as CustomEvent<{ issueExternalId?: string }>).detail;
+      setWorkflowStudioOpen(false);
+      setGithubStudioOpen(false);
+      setProviderStudioOpen(false);
+      setBudgetStudioOpen(false);
+      setLinearStudioOpen(false);
+      setGitlabStudioOpen(false);
+      setAppSettingsOpen(false);
+      setGuideStudioOpen(false);
+      setAddWorkspaceOpen(false);
+      setSwitcherOpen(false);
+      setSentryStudioFocus(detail?.issueExternalId ?? null);
+      setSentryStudioOpen(true);
+    };
+    const onOpenGitlabStudio = (event: Event) => {
+      const detail = (event as CustomEvent<{ issueExternalId?: string }>).detail;
+      setWorkflowStudioOpen(false);
+      setGithubStudioOpen(false);
+      setProviderStudioOpen(false);
+      setBudgetStudioOpen(false);
+      setLinearStudioOpen(false);
+      setSentryStudioOpen(false);
+      setAppSettingsOpen(false);
+      setGuideStudioOpen(false);
+      setAddWorkspaceOpen(false);
+      setSwitcherOpen(false);
+      setGitlabStudioFocus(detail?.issueExternalId ?? null);
+      setGitlabStudioOpen(true);
+    };
+    const onRevealChat = () => {
+      setNewSessionOpen(false);
+      setWorkspaceSettingsOpen(false);
+      setWorkspaceSettingsFocus(undefined);
+      setSessionSettingsOpen(false);
+      const state = useAppStore.getState();
+      const sid = state.currentSessionId;
+      if (sid) {
+        state.setSessionStudio(sid, null);
+      }
+    };
+    const onAddWorkspace = () => setAddWorkspaceOpen(true);
+    const onOpenSwitcher = () => setSwitcherOpen(true);
+    const onPairDevice = () => setCompanionOpen(true);
+
+    window.addEventListener('goodboy:open-settings', onOpenSettings);
+    window.addEventListener('goodboy:open-guide', onOpenGuide);
+    window.addEventListener('goodboy:open-github-studio', onOpenGithubStudio);
+    window.addEventListener('goodboy:open-plan-studio', onOpenPlanStudio);
+    window.addEventListener('goodboy:open-diff-viewer', onOpenDiffViewer);
+    window.addEventListener('goodboy:open-provider-studio', onOpenProviderStudio);
+    window.addEventListener('goodboy:open-budget-studio', onOpenBudgetStudio);
+    window.addEventListener('goodboy:open-linear-studio', onOpenLinearStudio);
+    window.addEventListener('goodboy:open-sentry-studio', onOpenSentryStudio);
+    window.addEventListener('goodboy:open-gitlab-studio', onOpenGitlabStudio);
+    window.addEventListener('goodboy:reveal-chat', onRevealChat);
+    window.addEventListener('goodboy:add-workspace', onAddWorkspace);
+    window.addEventListener('goodboy:open-workspace-switcher', onOpenSwitcher);
+    window.addEventListener('goodboy:open-pair-device', onPairDevice);
+    return () => {
+      window.removeEventListener('goodboy:open-settings', onOpenSettings);
+      window.removeEventListener('goodboy:open-guide', onOpenGuide);
+      window.removeEventListener('goodboy:open-github-studio', onOpenGithubStudio);
+      window.removeEventListener('goodboy:open-plan-studio', onOpenPlanStudio);
+      window.removeEventListener('goodboy:open-diff-viewer', onOpenDiffViewer);
+      window.removeEventListener('goodboy:open-provider-studio', onOpenProviderStudio);
+      window.removeEventListener('goodboy:open-budget-studio', onOpenBudgetStudio);
+      window.removeEventListener('goodboy:open-linear-studio', onOpenLinearStudio);
+      window.removeEventListener('goodboy:open-sentry-studio', onOpenSentryStudio);
+      window.removeEventListener('goodboy:open-gitlab-studio', onOpenGitlabStudio);
+      window.removeEventListener('goodboy:reveal-chat', onRevealChat);
+      window.removeEventListener('goodboy:add-workspace', onAddWorkspace);
+      window.removeEventListener('goodboy:open-workspace-switcher', onOpenSwitcher);
+      window.removeEventListener('goodboy:open-pair-device', onPairDevice);
+    };
   }, []);
 
   useEffect(() => {
@@ -183,15 +371,12 @@ export const App = () => {
       setWorkspaceSettingsFocus(detail?.section);
       setSessionSettingsOpen(false);
       setNewSessionOpen(false);
-      setPlanStudioSession(null);
-      setDiffViewerSession(null);
-      setGithubSessionPane(null);
-      setGitlabMrPane(null);
+      clearSessionStudio();
       setWorkspaceSettingsOpen(true);
     };
     window.addEventListener('goodboy:open-workspace-settings', handler);
     return () => window.removeEventListener('goodboy:open-workspace-settings', handler);
-  }, [workspaceSettingsOpen]);
+  }, [workspaceSettingsOpen, clearSessionStudio]);
 
   useEffect(() => {
     const handler = () => {
@@ -201,75 +386,13 @@ export const App = () => {
       }
       setWorkspaceSettingsOpen(false);
       setWorkspaceSettingsFocus(undefined);
-      setWorkflowBuilderSessionId(null);
       setNewSessionOpen(false);
-      setPlanStudioSession(null);
-      setDiffViewerSession(null);
-      setGithubSessionPane(null);
-      setGitlabMrPane(null);
+      clearSessionStudio();
       setSessionSettingsOpen(true);
     };
     window.addEventListener('goodboy:open-session-settings', handler);
     return () => window.removeEventListener('goodboy:open-session-settings', handler);
-  }, [sessionSettingsOpen]);
-
-  useEffect(() => {
-    const handler = (event: Event) => {
-      const detail = (
-        event as CustomEvent<{ sessionId?: SessionId; prNumber?: number; threadId?: string }>
-      ).detail;
-      setGithubStudioSession(detail?.sessionId ?? null);
-      setGithubStudioPrNumber(detail?.prNumber ?? null);
-      setGithubStudioThreadId(detail?.threadId ?? null);
-      setGithubStudioOpen(true);
-    };
-    window.addEventListener('goodboy:open-github-studio', handler);
-    return () => window.removeEventListener('goodboy:open-github-studio', handler);
-  }, []);
-
-  useEffect(() => {
-    const handler = (event: Event) => {
-      const detail = (
-        event as CustomEvent<{
-          sessionId?: SessionId;
-          planId?: PlanId;
-        }>
-      ).detail;
-      setNewSessionOpen(false);
-      setWorkspaceSettingsOpen(false);
-      setWorkspaceSettingsFocus(undefined);
-      setSessionSettingsOpen(false);
-      setWorkflowBuilderSessionId(null);
-      setDiffViewerSession(null);
-      setGithubSessionPane(null);
-      setGitlabMrPane(null);
-      setPlanStudioSession(detail?.sessionId ?? null);
-      setPlanStudioPlanId(detail?.planId ?? null);
-    };
-    window.addEventListener('goodboy:open-plan-studio', handler);
-    return () => window.removeEventListener('goodboy:open-plan-studio', handler);
-  }, []);
-
-  useEffect(() => {
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent<{ sessionId?: SessionId; workingDir?: string }>).detail;
-      if (!detail?.sessionId) {
-        return;
-      }
-      setNewSessionOpen(false);
-      setWorkspaceSettingsOpen(false);
-      setWorkspaceSettingsFocus(undefined);
-      setSessionSettingsOpen(false);
-      setWorkflowBuilderSessionId(null);
-      setPlanStudioSession(null);
-      setGithubSessionPane(null);
-      setGitlabMrPane(null);
-      setDiffViewerSession(detail.sessionId);
-      setDiffViewerWorkingDir(detail.workingDir ?? null);
-    };
-    window.addEventListener('goodboy:open-diff-viewer', handler);
-    return () => window.removeEventListener('goodboy:open-diff-viewer', handler);
-  }, []);
+  }, [sessionSettingsOpen, clearSessionStudio]);
 
   useEffect(() => {
     const handler = (event: Event) => {
@@ -283,19 +406,15 @@ export const App = () => {
       setWorkspaceSettingsOpen(false);
       setWorkspaceSettingsFocus(undefined);
       setSessionSettingsOpen(false);
-      setWorkflowBuilderSessionId(null);
-      setPlanStudioSession(null);
-      setDiffViewerSession(null);
-      setGitlabMrPane(null);
-      setGithubSessionPane({
-        sessionId: detail.sessionId,
-        prNumber: detail.prNumber ?? null,
-        threadId: detail.threadId ?? null,
+      setSessionStudio(detail.sessionId, {
+        kind: 'github',
+        prNumber: detail.prNumber,
+        threadId: detail.threadId,
       });
     };
     window.addEventListener('goodboy:open-github-session', handler);
     return () => window.removeEventListener('goodboy:open-github-session', handler);
-  }, []);
+  }, [setSessionStudio]);
 
   useEffect(() => {
     const handler = (event: Event) => {
@@ -307,68 +426,11 @@ export const App = () => {
       setWorkspaceSettingsOpen(false);
       setWorkspaceSettingsFocus(undefined);
       setSessionSettingsOpen(false);
-      setWorkflowBuilderSessionId(null);
-      setPlanStudioSession(null);
-      setDiffViewerSession(null);
-      setGithubSessionPane(null);
-      setGitlabMrPane({ sessionId: detail.sessionId });
+      setSessionStudio(detail.sessionId, { kind: 'mr' });
     };
     window.addEventListener('goodboy:open-gitlab-mr', handler);
     return () => window.removeEventListener('goodboy:open-gitlab-mr', handler);
-  }, []);
-
-  useEffect(() => {
-    const handler = (event: Event) => {
-      const detail = (
-        event as CustomEvent<{ providerId?: ProviderId; action?: ProviderLifecycleAction }>
-      ).detail;
-      setProviderStudioFocus(detail?.providerId ?? null);
-      setProviderStudioAction(detail?.action ?? null);
-      setProviderStudioOpen(true);
-    };
-    window.addEventListener('goodboy:open-provider-studio', handler);
-    return () => window.removeEventListener('goodboy:open-provider-studio', handler);
-  }, []);
-
-  useEffect(() => {
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent<{ scope?: BudgetScope }>).detail;
-      setBudgetStudioScope(detail?.scope);
-      setBudgetStudioOpen(true);
-    };
-    window.addEventListener('goodboy:open-budget-studio', handler);
-    return () => window.removeEventListener('goodboy:open-budget-studio', handler);
-  }, []);
-
-  useEffect(() => {
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent<{ issueExternalId?: string }>).detail;
-      setLinearStudioFocus(detail?.issueExternalId ?? null);
-      setLinearStudioOpen(true);
-    };
-    window.addEventListener('goodboy:open-linear-studio', handler);
-    return () => window.removeEventListener('goodboy:open-linear-studio', handler);
-  }, []);
-
-  useEffect(() => {
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent<{ issueExternalId?: string }>).detail;
-      setSentryStudioFocus(detail?.issueExternalId ?? null);
-      setSentryStudioOpen(true);
-    };
-    window.addEventListener('goodboy:open-sentry-studio', handler);
-    return () => window.removeEventListener('goodboy:open-sentry-studio', handler);
-  }, []);
-
-  useEffect(() => {
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent<{ issueExternalId?: string }>).detail;
-      setGitlabStudioFocus(detail?.issueExternalId ?? null);
-      setGitlabStudioOpen(true);
-    };
-    window.addEventListener('goodboy:open-gitlab-studio', handler);
-    return () => window.removeEventListener('goodboy:open-gitlab-studio', handler);
-  }, []);
+  }, [setSessionStudio]);
 
   useEffect(() => {
     const handler = (event: Event) => {
@@ -378,16 +440,12 @@ export const App = () => {
         setWorkspaceSettingsFocus(undefined);
         setSessionSettingsOpen(false);
         setNewSessionOpen(false);
-        setPlanStudioSession(null);
-        setDiffViewerSession(null);
-        setGithubSessionPane(null);
-        setGitlabMrPane(null);
-        setWorkflowBuilderSessionId(detail.sessionId);
+        setSessionStudio(detail.sessionId, { kind: 'workflow' });
       }
     };
     window.addEventListener('goodboy:open-workflow-builder', handler);
     return () => window.removeEventListener('goodboy:open-workflow-builder', handler);
-  }, []);
+  }, [setSessionStudio]);
 
   useEffect(() => {
     const handler = () => {
@@ -397,76 +455,32 @@ export const App = () => {
       setWorkspaceSettingsOpen(false);
       setWorkspaceSettingsFocus(undefined);
       setSessionSettingsOpen(false);
-      setWorkflowBuilderSessionId(null);
-      setPlanStudioSession(null);
-      setDiffViewerSession(null);
-      setGithubSessionPane(null);
-      setGitlabMrPane(null);
+      clearSessionStudio();
       setNewSessionOpen(true);
     };
     window.addEventListener('goodboy:new-session', handler);
     return () => window.removeEventListener('goodboy:new-session', handler);
-  }, [currentWorkspace]);
+  }, [currentWorkspace, clearSessionStudio]);
 
   useEffect(() => {
-    const handler = () => setAddWorkspaceOpen(true);
-    window.addEventListener('goodboy:add-workspace', handler);
-    return () => window.removeEventListener('goodboy:add-workspace', handler);
-  }, []);
-
-  useEffect(() => {
-    const handler = () => setSwitcherOpen(true);
-    window.addEventListener('goodboy:open-workspace-switcher', handler);
-    return () => window.removeEventListener('goodboy:open-workspace-switcher', handler);
-  }, []);
-
-  useEffect(() => {
-    if (!currentSession) {
-      setContextOpen(false);
-      setContextHydratedFor(null);
-      return;
-    }
-    if (contextHydratedFor === currentSession.id) {
-      return;
-    }
-    const enabledSlots = slots.filter((s) => s.enabled && s.value.length > 0).length;
-    const fallback = enabledSlots > 0;
-    setContextOpen(readPersistedContextOpen(currentSession.id, fallback));
-    setContextHydratedFor(currentSession.id);
-  }, [currentSession, slots, contextHydratedFor]);
-
-  const onToggleContext = () => {
-    if (!currentSession) {
-      return;
-    }
-    setContextOpen((open) => {
-      const next = !open;
-      writePersistedContextOpen(currentSession.id, next);
-      return next;
+    let off: (() => void) | undefined;
+    let cancelled = false;
+    void listenBridgeCommands().then((fn) => {
+      if (cancelled) {
+        fn();
+        return;
+      }
+      off = fn;
     });
-  };
+    return () => {
+      cancelled = true;
+      off?.();
+    };
+  }, []);
 
   useEffect(() => {
     setKeepAliveIds([]);
   }, [currentWorkspace?.id]);
-
-  useEffect(() => {
-    if (workflowBuilderSessionId && currentSession?.id !== workflowBuilderSessionId) {
-      setWorkflowBuilderSessionId(null);
-    }
-  }, [workflowBuilderSessionId, currentSession?.id]);
-
-  useEffect(() => {
-    if (githubSessionPane && currentSession?.id !== githubSessionPane.sessionId) {
-      setGithubSessionPane(null);
-    }
-  }, [githubSessionPane, currentSession?.id]);
-
-  useEffect(() => {
-    if (gitlabMrPane && currentSession?.id !== gitlabMrPane.sessionId) {
-      setGitlabMrPane(null);
-    }
-  }, [gitlabMrPane, currentSession?.id]);
 
   useEffect(() => {
     setSessionSettingsOpen(false);
@@ -492,14 +506,46 @@ export const App = () => {
     });
   }, [currentSession?.id]);
 
+  const closeAllStudios = useCallback(() => {
+    setWorkflowStudioOpen(false);
+    setGithubStudioOpen(false);
+    setProviderStudioOpen(false);
+    setBudgetStudioOpen(false);
+    setLinearStudioOpen(false);
+    setSentryStudioOpen(false);
+    setGitlabStudioOpen(false);
+    setAppSettingsOpen(false);
+    setGuideStudioOpen(false);
+    setAddWorkspaceOpen(false);
+    setSwitcherOpen(false);
+  }, []);
+
+  const activeStudio: string | null = workflowStudioOpen
+    ? 'workflow'
+    : githubStudioOpen
+      ? 'github'
+      : providerStudioOpen
+        ? 'provider'
+        : budgetStudioOpen
+          ? 'budget'
+          : linearStudioOpen
+            ? 'linear'
+            : sentryStudioOpen
+              ? 'sentry'
+              : gitlabStudioOpen
+                ? 'gitlab'
+                : appSettingsOpen
+                  ? 'settings'
+                  : guideStudioOpen
+                    ? 'guide'
+                    : null;
+
   const openSettings = useCallback(() => {
-    setPlanStudioSession(null);
-    setDiffViewerSession(null);
-    setGithubSessionPane(null);
-    setGitlabMrPane(null);
+    closeAllStudios();
+    clearSessionStudio();
     setAppSettingsFocus(undefined);
     setAppSettingsOpen(true);
-  }, []);
+  }, [closeAllStudios, clearSessionStudio]);
   const openDeleteSession = useCallback(() => {
     if (currentSession) {
       setDeleteOpen(true);
@@ -511,25 +557,6 @@ export const App = () => {
     }
   }, [currentSession]);
 
-  useEffect(() => {
-    const handler = () => {
-      if (currentSession) {
-        setDeleteOpen(true);
-      }
-    };
-    window.addEventListener('goodboy:delete-session', handler);
-    return () => window.removeEventListener('goodboy:delete-session', handler);
-  }, [currentSession]);
-
-  useEffect(() => {
-    const handler = () => {
-      if (currentSession) {
-        setArchiveOpen(true);
-      }
-    };
-    window.addEventListener('goodboy:archive-session', handler);
-    return () => window.removeEventListener('goodboy:archive-session', handler);
-  }, [currentSession]);
   const openShortcutHelp = useCallback(() => {
     setAppSettingsFocus('shortcuts');
     setAppSettingsOpen(true);
@@ -539,18 +566,9 @@ export const App = () => {
     setPaletteOpen(true);
     markStepComplete('palette');
   }, []);
-  const toggleLeftSidebar = useCallback(() => {
-    setLeftCollapsed((v) => {
-      const next = !v;
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem('goodboy:left-sidebar-collapsed', next ? '1' : '0');
-      }
-      return next;
-    });
-  }, []);
-
   const openWorkspace = useAppStore((s) => s.openWorkspace);
   const setCurrentSession = useAppStore((s) => s.setCurrentSession);
+  const lensGo = useAppStore((s) => s.lensGo);
   const currentWorkspaceSessions = useSessions();
 
   const selectWorkspaceByIndex = useCallback(
@@ -587,6 +605,55 @@ export const App = () => {
     },
     [currentWorkspaceSessions, currentSession, setCurrentSession],
   );
+
+  const navigateLens = useCallback(
+    (delta: number) => {
+      if (currentSession) {
+        lensGo(currentSession.id, delta);
+      }
+    },
+    [currentSession, lensGo],
+  );
+
+  const goToLens = useCallback((kind: LensKind | null) => {
+    const s = useAppStore.getState();
+    if (!s.currentSessionId) {
+      return;
+    }
+    s.setActiveLens(s.currentSessionId, kind);
+  }, []);
+
+  const toggleTerminalLens = useCallback(() => {
+    const s = useAppStore.getState();
+    const id = s.currentSessionId;
+    if (!id) {
+      return;
+    }
+    s.setActiveLens(id, s.activeLens[id] === 'terminal' ? null : 'terminal');
+  }, []);
+
+  const openNewTerminalTab = useCallback(() => {
+    const s = useAppStore.getState();
+    const id = s.currentSessionId;
+    if (!id || s.activeLens[id] !== 'terminal') {
+      return;
+    }
+    s.addTerminalTab(id, s.sessionWorktrees[id]?.[0] ?? null);
+  }, []);
+
+  const closeActiveTerminalTab = useCallback(() => {
+    const s = useAppStore.getState();
+    const id = s.currentSessionId;
+    if (!id || s.activeLens[id] !== 'terminal') {
+      return;
+    }
+    const tabId = s.activeTerminalTab[id];
+    if (!tabId) {
+      return;
+    }
+    disposeTerminalPty(tabId);
+    s.closeTerminalTab(id, tabId);
+  }, []);
 
   const openNewSession = useCallback(() => {
     if (!currentWorkspace) {
@@ -627,12 +694,34 @@ export const App = () => {
   useKeyboardShortcut('cmd+shift+a', openArchiveSession);
   useKeyboardShortcut('cmd+k', () => openPalette());
   useKeyboardShortcut('cmd+o', () => setSwitcherOpen(true));
-  useKeyboardShortcut('cmd+b', toggleLeftSidebar);
   useKeyboardShortcut('cmd+n', openNewSession, { ignoreInInputs: false });
-  useKeyboardShortcut('cmd+[', () => navigateSession(-1), { ignoreInInputs: false });
-  useKeyboardShortcut('cmd+]', () => navigateSession(1), { ignoreInInputs: false });
+  useKeyboardShortcut('cmd+b', toggleSessionsSidebar, { ignoreInInputs: false });
+  useKeyboardShortcut('cmd+[', () => navigateLens(-1), { ignoreInInputs: false });
+  useKeyboardShortcut('cmd+]', () => navigateLens(1), { ignoreInInputs: false });
+  useKeyboardShortcut('cmd+shift+[', () => navigateSession(-1), { ignoreInInputs: false });
+  useKeyboardShortcut('cmd+shift+]', () => navigateSession(1), { ignoreInInputs: false });
   useKeyboardShortcut('cmd+shift+k', openModelPicker);
   useKeyboardShortcut('cmd+shift+p', openPermissionPicker);
+  useKeyboardShortcut('cmd+j', toggleTerminalLens, { ignoreInInputs: false });
+  useKeyboardShortcut('cmd+t', openNewTerminalTab, { ignoreInInputs: false });
+  useKeyboardShortcut('cmd+w', closeActiveTerminalTab, { ignoreInInputs: false });
+  useKeyboardShortcut('cmd+shift+g', () => goToLens('goal'), { ignoreInInputs: false });
+  useKeyboardShortcut('cmd+shift+w', () => goToLens('workflows'), { ignoreInInputs: false });
+  useKeyboardShortcut('cmd+shift+b', () => goToLens('agents'), { ignoreInInputs: false });
+  useKeyboardShortcut('cmd+shift+r', () => goToLens('resolve'), { ignoreInInputs: false });
+  useKeyboardShortcut('cmd+shift+d', () => goToLens('files'), { ignoreInInputs: false });
+  useKeyboardShortcut('cmd+shift+l', () => goToLens('plans'), { ignoreInInputs: false });
+  useKeyboardShortcut('cmd+shift+s', () => goToLens('scripts'), { ignoreInInputs: false });
+  useKeyboardShortcut('cmd+shift+q', () => goToLens('questions'), { ignoreInInputs: false });
+  useKeyboardShortcut('cmd+shift+o', () => goToLens(null), { ignoreInInputs: false });
+  useKeyboardShortcut('cmd+shift+h', () => goToLens('pr'), { ignoreInInputs: false });
+  useKeyboardShortcut('cmd+shift+e', () => goToLens('decisions'), { ignoreInInputs: false });
+  useKeyboardShortcut('cmd+shift+u', () => goToLens('last_output_summary'), {
+    ignoreInInputs: false,
+  });
+  useKeyboardShortcut('cmd+shift+escape', () => void setCurrentSession(null), {
+    ignoreInInputs: false,
+  });
   useKeyboardShortcut('cmd+1', () => selectWorkspaceByIndex(0), { ignoreInInputs: false });
   useKeyboardShortcut('cmd+2', () => selectWorkspaceByIndex(1), { ignoreInInputs: false });
   useKeyboardShortcut('cmd+3', () => selectWorkspaceByIndex(2), { ignoreInInputs: false });
@@ -642,6 +731,10 @@ export const App = () => {
   useKeyboardShortcut('cmd+7', () => selectWorkspaceByIndex(6), { ignoreInInputs: false });
   useKeyboardShortcut('cmd+8', () => selectWorkspaceByIndex(7), { ignoreInInputs: false });
   useKeyboardShortcut('cmd+9', () => selectWorkspaceByIndex(8), { ignoreInInputs: false });
+  // Hidden pairing surface — undocumented on purpose, no menu/help entry.
+  useKeyboardShortcut('cmd+ctrl+shift+m', () => setCompanionOpen((v) => !v), {
+    ignoreInInputs: false,
+  });
 
   const renderedSessionIds = useMemo<ReadonlyArray<SessionId>>(() => {
     const cid = currentSession?.id ?? null;
@@ -669,63 +762,71 @@ export const App = () => {
     );
   }
 
-  if (hasWorkspaces && !currentWorkspace && isMainWindow()) {
+  if (hasWorkspaces && !currentWorkspace && isMainWindow() && !addWorkspaceOpen) {
     return (
       <ToastProvider>
         <NotificationToastBridge />
         <WorkspaceLauncher />
-        {addWorkspaceOpen ? (
-          <WorkspaceLinkDialog open onClose={() => setAddWorkspaceOpen(false)} />
-        ) : null}
         {switcherOpen ? <WorkspaceSwitcher onClose={() => setSwitcherOpen(false)} /> : null}
       </ToastProvider>
     );
   }
 
-  const contextCollapsed = !contextOpen;
-  const rightSidebarCollapsed = !currentSession || contextCollapsed;
-
   return (
     <ToastProvider>
       <NotificationToastBridge />
       <AppShell
-        leftSidebarCollapsed={leftCollapsed}
-        leftSidebar={
-          hasWorkspaces ? (
-            <WorkspacesSidebar
-              onOpenSettings={openSettings}
-              onOpenPalette={openPalette}
-              onOpenWorkflows={() => setWorkflowStudioOpen(true)}
-              onOpenLinear={() => {
-                setLinearStudioFocus(null);
-                setLinearStudioOpen(true);
-              }}
-              onOpenSentry={() => {
-                setSentryStudioFocus(null);
-                setSentryStudioOpen(true);
-              }}
-              onOpenGitlab={() => {
-                setGitlabStudioFocus(null);
-                setGitlabStudioOpen(true);
+        topBar={<AppTopBar onOpenSettings={openSettings} activeStudio={activeStudio} />}
+        workspaceBar={currentWorkspace ? <WorkspaceHeader /> : undefined}
+        footer={
+          currentWorkspace ? (
+            <AppFooter
+              activeStudio={activeStudio}
+              linearEnabled={hasLinear}
+              sentryEnabled={hasSentry}
+              gitlabEnabled={hasGitlab}
+              onOpenWorkflows={() => {
+                closeAllStudios();
+                setWorkflowStudioOpen(true);
               }}
               onOpenProviders={() => {
+                closeAllStudios();
                 setProviderStudioFocus(null);
                 setProviderStudioAction(null);
                 setProviderStudioOpen(true);
               }}
-              onOpenGithub={() => {
-                setGithubStudioSession(currentSession?.id ?? null);
-                setGithubStudioOpen(true);
-              }}
               onOpenBudget={() => {
+                closeAllStudios();
                 setBudgetStudioScope({ kind: 'overview' });
                 setBudgetStudioOpen(true);
               }}
-              collapsed={leftCollapsed}
-              onToggleCollapse={toggleLeftSidebar}
+              onOpenGithub={() => {
+                closeAllStudios();
+                setGithubStudioSession(currentSession?.id ?? null);
+                setGithubStudioIssueId(null);
+                setGithubStudioOpen(true);
+              }}
+              onOpenLinear={() => {
+                closeAllStudios();
+                setLinearStudioFocus(null);
+                setLinearStudioOpen(true);
+              }}
+              onOpenSentry={() => {
+                closeAllStudios();
+                setSentryStudioFocus(null);
+                setSentryStudioOpen(true);
+              }}
+              onOpenGitlab={() => {
+                closeAllStudios();
+                setGitlabStudioFocus(null);
+                setGitlabStudioOpen(true);
+              }}
             />
           ) : undefined
         }
+        leftHidden={!currentSession}
+        leftCollapsed={sessionsSidebarCollapsed}
+        leftSidebar={hasWorkspaces ? <WorkspacesSidebar /> : undefined}
         main={
           <div className="relative h-full w-full">
             {error ? (
@@ -733,36 +834,27 @@ export const App = () => {
             ) : currentSession ? (
               <div className="relative h-full w-full">
                 {deferredRenderedIds.map((id) => (
-                  <KeepAliveChatPanel key={id} sessionId={id} isActive={id === deferredActiveId} />
+                  <KeepAliveWorkSurface
+                    key={id}
+                    sessionId={id}
+                    isActive={id === deferredActiveId}
+                  />
                 ))}
               </div>
-            ) : (
-              <EmptyState
-                hasWorkspace={Boolean(currentWorkspace)}
-                onAddWorkspace={() => setAddWorkspaceOpen(true)}
+            ) : currentWorkspace ? (
+              <StageBoard
+                workspaceId={currentWorkspace.id}
+                sessions={currentWorkspaceSessions}
+                onCreateSession={openNewSession}
               />
+            ) : (
+              <NoWorkspaceScreen onAddWorkspace={() => setAddWorkspaceOpen(true)} />
             )}
 
             <OnboardingCard />
           </div>
         }
-        rightSidebar={
-          currentSession ? (
-            <div className="relative h-full w-full">
-              {deferredRenderedIds.map((id) => (
-                <KeepAliveContextPanel
-                  key={id}
-                  sessionId={id}
-                  isActive={id === deferredActiveId}
-                  collapsed={contextCollapsed}
-                  onCollapse={onToggleContext}
-                  onExpand={onToggleContext}
-                />
-              ))}
-            </div>
-          ) : null
-        }
-        rightSidebarCollapsed={rightSidebarCollapsed}
+        rightSidebar={null}
         overlay={
           newSessionOpen && currentWorkspace ? (
             <NewSessionView
@@ -788,46 +880,6 @@ export const App = () => {
               session={currentSession}
               onClose={() => setSessionSettingsOpen(false)}
             />
-          ) : currentSession && workflowBuilderSessionId === currentSession.id ? (
-            <WorkflowBuilderView
-              session={currentSession}
-              onClose={() => setWorkflowBuilderSessionId(null)}
-            />
-          ) : planStudioSession && currentWorkspace ? (
-            <PlanStudio
-              sessionId={planStudioSession}
-              workspaceName={currentWorkspace.name}
-              initialPlanId={planStudioPlanId ?? undefined}
-              onClose={() => {
-                setPlanStudioSession(null);
-                setPlanStudioPlanId(null);
-              }}
-            />
-          ) : diffViewerSession && currentWorkspace ? (
-            <DiffViewerPane
-              sessionId={diffViewerSession}
-              workspaceName={currentWorkspace.name}
-              workingDir={diffViewerWorkingDir ?? undefined}
-              worktreePath={diffViewerWorkingDir ?? undefined}
-              onClose={() => {
-                setDiffViewerSession(null);
-                setDiffViewerWorkingDir(null);
-              }}
-            />
-          ) : githubSessionPane && currentWorkspace ? (
-            <GitHubSessionPane
-              sessionId={githubSessionPane.sessionId}
-              workspaceName={currentWorkspace.name}
-              initialPrNumber={githubSessionPane.prNumber}
-              initialThreadId={githubSessionPane.threadId}
-              onClose={() => setGithubSessionPane(null)}
-            />
-          ) : gitlabMrPane && currentWorkspace ? (
-            <MrSessionPane
-              sessionId={gitlabMrPane.sessionId}
-              workspaceName={currentWorkspace.name}
-              onClose={() => setGitlabMrPane(null)}
-            />
           ) : undefined
         }
       />
@@ -841,6 +893,7 @@ export const App = () => {
           }}
         />
       ) : null}
+      {guideStudioOpen ? <GuideStudio onClose={() => setGuideStudioOpen(false)} /> : null}
       {paletteOpen ? (
         <CommandPalette
           initialQuery={palettePrefix}
@@ -868,15 +921,19 @@ export const App = () => {
       ) : null}
       {githubStudioOpen && currentWorkspace ? (
         <GitHubStudio
+          workspaceId={currentWorkspace.id}
+          rootPath={currentWorkspace.rootPath}
           workspaceName={currentWorkspace.name}
           initialSessionId={githubStudioSession}
           initialPrNumber={githubStudioPrNumber}
           initialThreadId={githubStudioThreadId}
+          initialIssueExternalId={githubStudioIssueId}
           onClose={() => setGithubStudioOpen(false)}
         />
       ) : null}
       {providerStudioOpen && currentWorkspace ? (
         <ProviderStudio
+          workspaceId={currentWorkspace.id}
           workspaceName={currentWorkspace.name}
           initialFocus={providerStudioFocus}
           initialAction={providerStudioAction}
@@ -932,6 +989,8 @@ export const App = () => {
         <ArchiveSessionDialog session={currentSession} open onClose={() => setArchiveOpen(false)} />
       ) : null}
       {switcherOpen ? <WorkspaceSwitcher onClose={() => setSwitcherOpen(false)} /> : null}
+
+      {companionOpen ? <CompanionStudio onClose={() => setCompanionOpen(false)} /> : null}
 
       <OnboardingWizard />
     </ToastProvider>

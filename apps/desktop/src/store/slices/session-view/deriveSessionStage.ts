@@ -5,6 +5,8 @@ type Params = {
   pr: PullRequestState | null;
   hasUnread: boolean;
   openQuestionCount: number;
+  hasRunningAgent?: boolean;
+  isPrReview?: boolean;
 };
 
 const isPrLive = (pr: PullRequestState | null): pr is PullRequestState =>
@@ -18,11 +20,16 @@ export const deriveSessionStage = ({
   pr,
   hasUnread,
   openQuestionCount,
+  hasRunningAgent = false,
+  isPrReview = false,
 }: Params): SessionStageInfo => {
   if (session.state.kind === 'error') {
     return { stage: 'attention', reason: 'agent errored' };
   }
   if (session.state.kind === 'running' || session.state.kind === 'starting') {
+    return { stage: 'running', reason: 'agent running' };
+  }
+  if (hasRunningAgent) {
     return { stage: 'running', reason: 'agent running' };
   }
   if (isPrLive(pr) && pr.checks === 'failure') {
@@ -42,6 +49,9 @@ export const deriveSessionStage = ({
   }
   if (hasUnread) {
     return { stage: 'attention', reason: 'unread agent reply' };
+  }
+  if (isPrReview && pr === null) {
+    return { stage: 'review', reason: 'reviewing an external PR' };
   }
   if (pr === null) {
     return { stage: 'building', reason: 'no PR yet' };

@@ -1,7 +1,17 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import type { ReactNode } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { ArrowDown } from 'lucide-react';
 import type { AgentId, OpenQuestion, ProviderRunId, Session } from '@goodboy/types';
-import { cn, Divider } from '@goodboy/ui';
+import { ScrollFade } from '@goodboy/ui';
 import {
   EMPTY_ARRAY,
   useAppStore,
@@ -13,9 +23,6 @@ import {
 import { detectParallelRunIds, reduceTranscript } from '../../utils/transcript-items';
 import { clusterOperations } from '../../utils/cluster-operations';
 import { classifyThinkingContext } from '../../utils/thinking-context';
-import { ThinkingIndicator } from '../ThinkingIndicator';
-import { TranscriptCard } from '../TranscriptCards';
-import { OperationsCluster } from '../OperationsCluster';
 import { AuthRequiredCallout } from '../AuthRequiredCallout';
 import { ChatBreadcrumb } from '../ChatBreadcrumb';
 import { ChatInput } from '../ChatInput';
@@ -27,21 +34,26 @@ import {
 } from '../../../../features/permissions/components/MergeDialog';
 import { DiffViewerDialog } from '../../../../features/permissions/components/DiffViewerDialog';
 import { worktreeDiff } from '../../../../features/worktree/worktree';
-import { OpenQuestionCluster } from './OpenQuestionCluster';
 import { ChatEmptyState } from './ChatEmptyState';
+import { ClusterProgressDashboard } from './ClusterProgressDashboard';
+import { selectClusterDashboard } from './clusterDashboard';
 import { ParallelColumn } from './ParallelColumn';
+import { TranscriptRows } from './TranscriptRows';
 import { useScrollPin } from './useScrollPin';
-import { dayKey, formatDayLabel } from './lib';
+import { MARKER_ACCENT } from '../marker-accents';
+
+const neutralAccent = MARKER_ACCENT.neutral;
 import { TranscriptSkeleton } from './parts/TranscriptSkeleton';
 
-type ChatViewProps = {
-  session: Session;
-  isActive?: boolean;
+type Props = {
+  readonly session: Session;
+  readonly isActive?: boolean;
+  readonly header?: ReactNode;
 };
 
 const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled']);
 
-export const ChatView = ({ session, isActive = true }: ChatViewProps) => {
+export const ChatView = ({ session, isActive = true, header }: Props) => {
   const selectedAgentId = useAppStore(
     (s) => s.selectedAgentId[session.id] ?? null,
   ) as AgentId | null;
@@ -60,6 +72,7 @@ export const ChatView = ({ session, isActive = true }: ChatViewProps) => {
     selectedAgentId ? s.transcripts[selectedAgentId] !== undefined : true,
   );
   const selectAgent = useAppStore((s) => s.selectAgent);
+  const advanceClusterImplementation = useAppStore((s) => s.advanceClusterImplementation);
   const markAgentViewed = useAppStore((s) => s.markAgentViewed);
   const selectedAgentLastFinishedAt = useAppStore((s) =>
     selectedAgentId
@@ -102,7 +115,8 @@ export const ChatView = ({ session, isActive = true }: ChatViewProps) => {
   const authResults = useAppStore((s) => s.authResults);
   const refreshProviders = useAppStore((s) => s.refreshProviders);
   const flagOn = useAppStore((s) => s.settings['experimental.enable_parallel_agents'] === 'true');
-  const { scrollerRef, pinned, atTop, onScroll } = useScrollPin([deferredItems], selectedAgentId);
+  const { scrollerRef, pinned, onScroll } = useScrollPin([deferredItems], selectedAgentId);
+  const fadeHostRef = useRef<HTMLDivElement>(null);
 
   const provider = session.providerPreference.defaultProvider;
   const providerAuthState = authResults?.[provider]?.state ?? null;
@@ -130,7 +144,22 @@ export const ChatView = ({ session, isActive = true }: ChatViewProps) => {
   );
 
   const phaseRuns = useAppStore((s) => s.sessionPhaseRuns[session.id] ?? EMPTY_ARRAY);
+  const sessionPlans = useAppStore((s) => s.sessionPlans[session.id] ?? EMPTY_ARRAY);
+  const agentTurnState = useAppStore(useShallow((s) => s.agentTurnState));
   const sessionWorkflows = useAppStore((s) => s.sessionWorkflows[session.id] ?? EMPTY_ARRAY);
+
+  const clusterDashboard = useMemo(() => {
+    const base = selectClusterDashboard(phaseRuns, selectedAgentId ?? undefined, sessionPlans);
+    if (!base) {
+      return null;
+    }
+    const items = base.items.map((item) =>
+      agentTurnState[item.agent.id]?.kind === 'running' && item.agent.status !== 'running'
+        ? { ...item, agent: { ...item.agent, status: 'running' as const } }
+        : item,
+    );
+    return { ...base, items };
+  }, [phaseRuns, selectedAgentId, sessionPlans, agentTurnState]);
   const rawMergeConflicts = useAppStore((s) => s.sessionMergeConflicts[session.id] ?? EMPTY_ARRAY);
   const resolveMergeConflicts = useAppStore((s) => s.resolveMergeConflicts);
 
@@ -145,6 +174,19 @@ export const ChatView = ({ session, isActive = true }: ChatViewProps) => {
   }, [parallelRunIds, phaseRuns]);
 
   const isSplitView = flagOn && parallelRunIds.length > 1;
+
+  useLayoutEffect(() => {
+    if (isSplitView) {
+      return;
+    }
+    const viewport = fadeHostRef.current?.querySelector<HTMLDivElement>('.overflow-y-auto');
+    if (!viewport) {
+      return;
+    }
+    scrollerRef.current = viewport;
+    viewport.addEventListener('scroll', onScroll, { passive: true });
+    return () => viewport.removeEventListener('scroll', onScroll);
+  }, [scrollerRef, onScroll, isSplitView]);
 
   const onSelectRun = (runId: ProviderRunId) => {
     document
@@ -308,7 +350,9 @@ export const ChatView = ({ session, isActive = true }: ChatViewProps) => {
           ))}
         </div>
         {allParallelTerminal ? (
-          <div className="flex items-center justify-between border-t border-border bg-muted/40 px-4 py-2">
+          <div
+            className={`flex items-center justify-between border-t bg-muted/40 px-4 py-2 ${neutralAccent.border}`}
+          >
             <span className="text-xs text-muted-foreground">merge pending. review conflicts</span>
             <button
               type="button"
@@ -353,25 +397,12 @@ export const ChatView = ({ session, isActive = true }: ChatViewProps) => {
 
   return (
     <div className="flex h-full flex-col">
-      <ChatBreadcrumb session={session} />
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        <div
-          className={cn(
-            'pointer-events-none absolute inset-x-0 top-0 z-10 h-12 bg-gradient-to-b from-background to-transparent transition-opacity duration-200',
-            atTop ? 'opacity-0' : 'opacity-100',
-          )}
-        />
-        <div
-          className={cn(
-            'pointer-events-none absolute inset-x-0 bottom-0 z-10 h-12 bg-gradient-to-t from-background to-transparent transition-opacity duration-200',
-            pinned ? 'opacity-0' : 'opacity-100',
-          )}
-        />
-        <div
-          ref={scrollerRef}
-          onScroll={onScroll}
-          className="flex-1 overflow-y-auto px-6 pb-4 pt-6"
-          style={{ scrollbarGutter: 'stable' }}
+      {header !== undefined ? header : <ChatBreadcrumb session={session} />}
+      <div ref={fadeHostRef} className="relative flex min-h-0 flex-1 flex-col">
+        <ScrollFade
+          className="flex-1"
+          fadeSize="h-12"
+          viewportClassName="px-6 pb-4 pt-6 [scrollbar-gutter:stable]"
         >
           {transcriptStale || deferredItems.length === 0 ? (
             loading.transcript || transcriptStale ? (
@@ -386,9 +417,22 @@ export const ChatView = ({ session, isActive = true }: ChatViewProps) => {
                   />
                 </div>
               </div>
+            ) : clusterDashboard ? (
+              <ClusterProgressDashboard
+                sessionId={session.id}
+                items={clusterDashboard.items}
+                completed={clusterDashboard.completed}
+                total={clusterDashboard.total}
+                selectedAgentId={selectedAgentId ?? undefined}
+                onSelect={(id) => void selectAgent(session.id, id)}
+                onAdvance={(id) =>
+                  void advanceClusterImplementation(session.id, id, '', { force: true })
+                }
+              />
             ) : (
               <div className="flex h-full items-center justify-center">
                 <ChatEmptyState
+                  sessionId={session.id}
                   selectedAgentId={selectedAgentId}
                   phaseRuns={phaseRuns}
                   hasWorkflow={session.workflowRuns.length > 0}
@@ -397,97 +441,24 @@ export const ChatView = ({ session, isActive = true }: ChatViewProps) => {
             )
           ) : (
             <ul
-              className="mx-auto flex w-full max-w-[880px] flex-col"
+              className="mx-auto flex w-full max-w-[880px] flex-col gap-2.5"
               aria-live="polite"
               aria-relevant="additions"
             >
-              {(() => {
-                const out: React.ReactNode[] = [];
-                let lastDay: string | null = null;
-                let userTurnOrdinal = 0;
-
-                const flushOrdinal = (ordinal: number) => {
-                  const cards = oqByTurnOrdinal.get(ordinal);
-                  if (!cards || cards.length === 0) {
-                    return;
-                  }
-                  out.push(
-                    <li key={`oq-${ordinal}`} className="mt-2.5">
-                      <OpenQuestionCluster questions={cards} sessionId={session.id} />
-                    </li>,
-                  );
-                };
-
-                rows.forEach((row, idx) => {
-                  let isTurnBreak = false;
-                  if (row.kind === 'item' && row.item.kind === 'user_text') {
-                    flushOrdinal(userTurnOrdinal);
-                    userTurnOrdinal += 1;
-                    const at = row.item.at;
-                    const day = dayKey(at);
-                    const dayChanged = day !== lastDay;
-                    if (idx > 0 && !dayChanged) {
-                      isTurnBreak = true;
-                      out.push(
-                        <li key={`turn-${row.key}`} className="my-2.5">
-                          <Divider />
-                        </li>,
-                      );
-                    }
-                    if (dayChanged) {
-                      out.push(
-                        <li key={`day-${day}-${idx}`} className="my-2.5 flex justify-center">
-                          <span className="rounded-full border border-border-soft bg-background px-2 py-0.5 text-2xs uppercase tracking-wide text-muted-foreground">
-                            {formatDayLabel(at)}
-                          </span>
-                        </li>,
-                      );
-                      lastDay = day;
-                    }
-                  }
-                  const itemSpacing = idx === 0 || isTurnBreak ? '' : 'mt-2.5';
-                  out.push(
-                    <li
-                      key={row.key}
-                      className={cn(
-                        itemSpacing,
-                        '[content-visibility:auto] [contain-intrinsic-size:auto_80px]',
-                      )}
-                    >
-                      {row.kind === 'operations' ? (
-                        <OperationsCluster
-                          items={row.items}
-                          sessionId={session.id}
-                          agentId={selectedAgentId}
-                          workingDir={worktreePath}
-                          onRefreshAuth={handleRefreshAuth}
-                          onOpenDiff={handleOpenDiff}
-                        />
-                      ) : (
-                        <TranscriptCard
-                          item={row.item}
-                          sessionId={session.id}
-                          agentId={selectedAgentId}
-                          workingDir={worktreePath}
-                          onRefreshAuth={handleRefreshAuth}
-                          onOpenDiff={handleOpenDiff}
-                        />
-                      )}
-                    </li>,
-                  );
-                });
-
-                flushOrdinal(userTurnOrdinal);
-                return out;
-              })()}
-              {isThinking ? (
-                <li className="mt-2.5">
-                  <ThinkingIndicator context={thinkingContext} />
-                </li>
-              ) : null}
+              <TranscriptRows
+                rows={rows}
+                oqByTurnOrdinal={oqByTurnOrdinal}
+                sessionId={session.id}
+                selectedAgentId={selectedAgentId}
+                workingDir={worktreePath}
+                onRefreshAuth={handleRefreshAuth}
+                onOpenDiff={handleOpenDiff}
+                isThinking={isThinking}
+                thinkingContext={thinkingContext}
+              />
             </ul>
           )}
-        </div>
+        </ScrollFade>
         {!pinned && (
           <button
             type="button"

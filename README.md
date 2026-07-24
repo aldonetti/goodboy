@@ -1,6 +1,21 @@
-# Goodboy
+<div align="center">
 
-**Stop re-explaining yourself.**
+<img src=".github/readme-banner.png" alt="Goodboy, stop re-explaining yourself" width="760" />
+
+[![ci](https://img.shields.io/github/actions/workflow/status/akhayam99/goodboy/ci.yml?branch=main&label=ci)](https://github.com/akhayam99/goodboy/actions/workflows/ci.yml)
+[![release](https://img.shields.io/github/v/release/akhayam99/goodboy?label=release&color=06b6d4)](https://github.com/akhayam99/goodboy/releases/latest)
+[![stars](https://img.shields.io/github/stars/akhayam99/goodboy?label=stars&color=06b6d4)](https://github.com/akhayam99/goodboy/stargazers)
+[![providers](https://img.shields.io/badge/providers-Claude%20%C2%B7%20Cursor%20%C2%B7%20Codex%20%C2%B7%20Gemini-06b6d4)](#providers)
+[![platform](https://img.shields.io/badge/macOS-Intel%20%26%20Apple%20Silicon-111111)](#install)
+[![license](https://img.shields.io/github/license/akhayam99/goodboy?color=06b6d4)](./LICENSE)
+
+<img src=".github/readme-integrations.png" alt="Integrates with GitHub, GitLab, Linear and Sentry" width="480" />
+
+[Install](#install) · [Providers](#providers) · [Vision](./VISION.md) · [Design](./DESIGN.md) · [goodboy-ai.dev](https://goodboy-ai.dev)
+
+</div>
+
+<img width="3972" height="2234" alt="Goodboy desktop app" src="https://github.com/user-attachments/assets/4708c589-a8e6-4f6c-a80a-222b32cc237e" />
 
 You have a repo. You have a goal. You also have four CLIs open in four
 windows, each holding a slightly different version of the same task. By
@@ -11,8 +26,6 @@ Goodboy is a desktop app that holds the goal, the plan and the context once,
 then hands them to whichever agent you want to run next. Same brief, same
 memory, different model. Conversation, plans, decisions and PR state stay in
 a local SQLite on your machine. Your keys, your data, your bandwidth.
-
-<img width="3972" height="2234" alt="CleanShot 2026-06-10 at 10 38 18@2x" src="https://github.com/user-attachments/assets/0d9d8bf4-df65-4b48-97af-ca97f5f56109" />
 
 ## Why it exists
 
@@ -54,28 +67,51 @@ tagged in the rail above. Already shipped a PR for that issue? Pick
 "Continue on PR" instead of "Start fresh" and the same branch comes back,
 ready for the next round.
 
+**GitLab and Sentry too.** GitLab merge requests and issues get the same
+studio treatment as GitHub. A Sentry error turns into a session with the
+stack trace already written into the goal and the branch named, ready to
+debug.
+
 **Cost meter that taps your shoulder.** Every session shows what it's costing
 as it runs. Goodboy nudges you before you burn Opus on a one-liner.
+
+## The board
+
+Home is a board, not a chat window. Open a workspace and every session is in
+front of you at once, grouped by where it stands: needs you, running, in
+review, building, done. Each card carries the goal, the live cost, the PR
+state and the agents on it, one click from the chat, the diff, the terminal or
+your editor.
+
+Open a session and an overview leads: what needs you, the workflow activity,
+the artifacts and a glance at files, agents, plans and the pull request. Chat,
+the diff, the studios and the terminal are lenses you navigate to, not a wall
+of scrollback. Click a workflow in the activity and it opens focused with the
+rest collapsed, or advance its next step without leaving the overview. The
+diff reads like an editor: syntax-highlighted for the common languages, neutral
+for the rest. The top bar rolls up what needs you, what's running and today's
+spend.
 
 ## Providers
 
 Bring the subscription you already pay for. Goodboy drives the official CLIs
 locally, on your existing plan, never on a metered API key.
 
-| Provider               | CLI                                  | Subscription     |
-| ---------------------- | ------------------------------------ | ---------------- |
-| **Anthropic (Claude)** | `npm i -g @anthropic-ai/claude-code` | Claude Max / Pro |
-| **Cursor**             | Cursor desktop app                   | Cursor Pro       |
-| **OpenAI (Codex)**     | `npm i -g @openai/codex`             | ChatGPT Pro      |
-| **Google (Gemini)**    | `npm i -g @google/gemini-cli`        | Google AI Pro    |
+| Provider                 | CLI                                                            | Subscription     |
+| ------------------------ | -------------------------------------------------------------- | ---------------- |
+| **Anthropic (Claude)**   | `npm i -g @anthropic-ai/claude-code`                           | Claude Max / Pro |
+| **Cursor**               | Cursor desktop app                                             | Cursor Pro       |
+| **OpenAI (Codex)**       | `npm i -g @openai/codex`                                       | ChatGPT Pro      |
+| **Google (Antigravity)** | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | Google AI Pro    |
 
 One connected CLI is enough to start. Full guide:
 [docs/providers.md](./docs/providers.md).
 
 ## Install
 
-macOS, Intel and Apple Silicon, one universal build. Signed and notarized
-by Apple, so it opens with no security prompts.
+macOS only for now, Intel and Apple Silicon in one universal build. Signed
+and notarized by Apple, so it opens without the unidentified-developer
+warning. Linux and Windows builds are in progress.
 
 **Homebrew (recommended).**
 
@@ -132,6 +168,12 @@ perfectly valid bug report.
 
 **Tauri 2 · React 19 · TypeScript · Tailwind v4 · Zustand · SQLite**, in a
 pnpm + Turborepo monorepo: `apps/desktop` plus `packages/{ui,core,db,types}`.
+
+## Star history
+
+<a href="https://www.star-history.com/?repos=akhayam99%2Fgoodboy&type=date&legend=top-left">
+  <img src="https://api.star-history.com/svg?repos=akhayam99/goodboy&type=Date" alt="Star history chart" width="640" />
+</a>
 
 ## More
 

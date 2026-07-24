@@ -22,12 +22,14 @@ export const dedupById = (issues: ReadonlyArray<SentryIssue>): SentryIssue[] => 
 };
 
 export const resolveSentrySessions = (
-  sessionExternalTasks: Readonly<Record<string, SessionExternalTask>>,
+  sessionExternalTasks: Readonly<Record<string, ReadonlyArray<SessionExternalTask>>>,
 ): Map<string, SessionId> => {
   const byIssue = new Map<string, SessionId>();
-  for (const [sessionId, task] of Object.entries(sessionExternalTasks)) {
-    if (task && task.provider === 'sentry' && !byIssue.has(task.externalId)) {
-      byIssue.set(task.externalId, sessionId as SessionId);
+  for (const [sessionId, tasks] of Object.entries(sessionExternalTasks)) {
+    for (const task of tasks) {
+      if (task.provider === 'sentry' && !byIssue.has(task.externalId)) {
+        byIssue.set(task.externalId, sessionId as SessionId);
+      }
     }
   }
   return byIssue;
@@ -51,7 +53,7 @@ export type UseSentryIssues = {
   readonly refetch: () => void;
 };
 
-export const useSentryIssues = (workspaceId: WorkspaceId): UseSentryIssues => {
+export const useSentryIssues = (workspaceId: WorkspaceId, isEnabled = true): UseSentryIssues => {
   const sessionExternalTasks = useAppStore((s) => s.sessionExternalTasks);
   const [issues, setIssues] = useState<ReadonlyArray<SentryIssue>>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -61,6 +63,14 @@ export const useSentryIssues = (workspaceId: WorkspaceId): UseSentryIssues => {
 
   const load = useCallback(
     async (nextCursor: string | null, reset: boolean) => {
+      if (!isEnabled) {
+        setIssues([]);
+        setCursor(null);
+        setHasMore(false);
+        setLoading(false);
+        setError(null);
+        return;
+      }
       setLoading(true);
       setError(null);
       try {
@@ -74,7 +84,7 @@ export const useSentryIssues = (workspaceId: WorkspaceId): UseSentryIssues => {
         setLoading(false);
       }
     },
-    [workspaceId],
+    [isEnabled, workspaceId],
   );
 
   useEffect(() => {

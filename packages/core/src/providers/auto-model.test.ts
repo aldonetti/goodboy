@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { autoModelForRole } from './auto-model';
+import { CURSOR_MODELS } from './cursor/models';
 
 describe('autoModelForRole', () => {
   it('returns null when no providers are available', () => {
@@ -33,28 +34,28 @@ describe('autoModelForRole', () => {
     it('picks the matching expensive-tier model for a high-tier role', () => {
       expect(autoModelForRole('planner', ['gemini'])).toEqual({
         provider: 'gemini',
-        model: 'gemini-2.5-pro',
+        model: 'gemini-3.1-pro',
       });
     });
 
     it('picks the highest-weight cheap model for a low-tier role', () => {
       expect(autoModelForRole('scout', ['gemini'])).toEqual({
         provider: 'gemini',
-        model: 'gemini-2.5-flash',
+        model: 'gemini-3.5-flash',
       });
     });
 
     it('treats an unknown role as the custom default tier', () => {
       expect(autoModelForRole('totally-made-up', ['gemini'])).toEqual({
         provider: 'gemini',
-        model: 'gemini-2.5-pro',
+        model: 'gemini-3.1-pro',
       });
     });
 
     it('picks the expensive codex model for a high-tier role', () => {
       expect(autoModelForRole('planner', ['codex'])).toEqual({
         provider: 'codex',
-        model: 'gpt-5.5',
+        model: 'gpt-5.6',
       });
     });
 
@@ -71,10 +72,16 @@ describe('autoModelForRole', () => {
       expect(['gemini', 'codex']).toContain(result?.provider);
     });
 
-    it('cursor provider: picks a model for a mid-tier role', () => {
+    it('cursor provider: picks a real cursor slug for a mid-tier role, not auto', () => {
       const result = autoModelForRole('product', ['cursor']);
       expect(result?.provider).toBe('cursor');
-      expect(typeof result?.model).toBe('string');
+      expect(result?.model).not.toBe('auto');
+      expect(CURSOR_MODELS.some((m) => m.id === result?.model)).toBe(true);
+    });
+
+    it('cursor provider: picks a real expensive slug for a high-tier role', () => {
+      const result = autoModelForRole('planner', ['cursor']);
+      expect(result).toEqual({ provider: 'cursor', model: 'claude-opus-4-7-thinking-high' });
     });
   });
 });

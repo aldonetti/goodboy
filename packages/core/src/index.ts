@@ -19,6 +19,8 @@ export {
 export {
   ContextEngine,
   InvalidSlotKeyError,
+  PREAMBLE_SLOT_TOTAL_BUDGET,
+  SLOT_BUDGETS,
   SLOT_KEYS,
   SLOT_LABELS,
   assertSlotKey,
@@ -26,13 +28,17 @@ export {
   autoPopulateContext,
   extractClusterDone,
   extractClustersFromMarker,
+  extractCommentAnalysis,
   extractCommentResolved,
   extractCommentWontfix,
   extractFilesTouched,
   extractHandoff,
   extractMarkers,
   extractPlanFromMarker,
+  extractReviewComments,
   extractScoutSplit,
+  extractStepDone,
+  isOpenQuestionAnswerText,
   isReviewThreadId,
   isSlotKey,
   addQuestionsToSlot,
@@ -40,16 +46,20 @@ export {
   removeFromSlot,
   removeQuestionsFromSlot,
   serializeSlots,
+  serializeSlotsBudgeted,
   stripControlMarkers,
+  wrapOpenQuestionAnswers,
   type AutoPopulateInput,
   type AutoPopulateResult,
   type ContextEngineDeps,
   type ExtractedCluster,
   type ExtractedScoutArea,
+  type ExtractedCommentAnalysis,
   type ExtractedCommentResolution,
   type ExtractedCommentWontfix,
   type ExtractedHandoff,
   type ExtractedPlan,
+  type ExtractedReviewComment,
   type PlanReadinessInput,
   type PlanReadinessResult,
   type SlotKey,
@@ -78,14 +88,24 @@ export {
   getDefaultTurnModel,
 } from './providers/capabilities';
 
-export { autoModelForRole, type AutoModelChoice } from './providers/auto-model';
+export {
+  autoModelForRole,
+  recommendedModelForRole,
+  type AutoModelChoice,
+} from './providers/auto-model';
+
+export { resolveModelForProvider } from './providers/model-map';
+
+export { resolveTaskModel } from './providers/task-models';
+
+export { getDefaultBinary } from './providers/cli-defaults';
 
 export { getModelDescriptor, getModelProvider } from './providers/model-display';
 
 export { assessTurnWeight, type TurnWeight } from './providers/turn-weight';
 
 export { CURSOR_CHEAP_MODEL, computeCursorCostUsd } from './providers/cursor/cost';
-export { CURSOR_DEFAULT_MODEL, CURSOR_MODELS } from './providers/cursor/models';
+export { CURSOR_AUTO_MODEL, CURSOR_DEFAULT_MODEL, CURSOR_MODELS } from './providers/cursor/models';
 export {
   parseCursorStreamLine,
   type ParseContext as CursorParseContext,
@@ -137,8 +157,11 @@ export {
   Summarizer,
   SummarizerParseError,
   SummarizerSpawnError,
+  fallbackStepOutputSummary,
+  isFallbackStepOutputSummary,
   inferNextActions,
   rewriteWorkflowGoal,
+  summarizeStepOutput,
   buildGoalRewriteUserPrompt,
   type ContextSlotDelta,
   type ContextSlotDeltaUpsert,
@@ -155,14 +178,18 @@ export {
 } from './summarizer';
 
 export {
+  buildChainCarryForward,
+  buildParallelCarryForward,
   buildStepPrompt,
+  classifyWorkflowChain,
   currentStep,
   findReusableAgent,
   isWorkflowComplete,
   nextStep,
   runsForWorkflowRun,
-  WorkflowPropagator,
-  type WorkflowPropagatorDeps,
+  type ChainCarryForwardStep,
+  type ParallelCarryForwardBranch,
+  type WorkflowChainState,
   WORKFLOW_LIBRARY,
   type WorkflowLibraryEntry,
   type WorkflowLibraryStep,
@@ -179,6 +206,10 @@ export {
   polishWorkflowGoal,
   parsePolishedGoal,
   type GoalPolishDeps,
+  polishStepInstruction,
+  parsePolishedStep,
+  type StepPolishDeps,
+  type StepPolishInput,
 } from './workflows';
 
 export {
@@ -235,8 +266,12 @@ export {
   fetchPrDiff,
   getPrForBranch,
   invalidatePrCache,
+  listAssignedIssues,
+  listOpenPrsForRepo,
   listPrsForBranch,
+  addPullRequestReview,
   addReviewThreadReply,
+  fetchPrNodeId,
   parseLinkedIssuesFromBody,
   parseUnifiedDiff,
   resolvePrForBranch,
@@ -247,10 +282,14 @@ export {
   type GhResult,
   type GhRunOptions,
   type GhRunner,
+  type PostedPullRequestReview,
   type PostedThreadReply,
   type PrCacheDeps,
   type PrCacheStore,
+  type RepoPullRequest,
   type ResolvedThread,
+  type ReviewEvent,
+  type ReviewThreadDraft,
 } from './github';
 
 export {
