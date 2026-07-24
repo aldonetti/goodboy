@@ -37,6 +37,27 @@ pub(crate) fn acquire_slot(
     Some(ready.saturating_duration_since(now))
 }
 
+impl OpenRouterRateLimiter {
+    pub async fn acquire(&self, rpm: u32) {
+        if rpm == 0 {
+            return;
+        }
+        let window = Duration::from_secs(60);
+        loop {
+            let wait = {
+                let mut history = self.0.lock().expect("rate limiter mutex poisoned");
+                acquire_slot(&mut history, Instant::now(), rpm, window)
+            };
+            match wait {
+                None => return,
+                Some(d) => {
+                    tokio::time::sleep(d.max(Duration::from_millis(1))).await;
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenRouterModelEntry {
@@ -795,6 +816,21 @@ mod tests {
         let result = acquire_slot(&mut history, now, 1, window);
         assert!(result.is_none(), "expired entry frees a slot");
         assert_eq!(history.len(), 1, "expired entry replaced by the new one");
+    }
+
+    #[tokio::test]
+    async fn acquire_computes_wait_from_shared_history() {
+        let limiter = OpenRouterRateLimiter::default();
+        {
+            let mut history = limiter.0.lock().unwrap();
+            let now = Instant::now();
+            acquire_slot(&mut history, now, 2, Duration::from_secs(60));
+            acquire_slot(&mut history, now, 2, Duration::from_secs(60));
+        }
+        let mut history = limiter.0.lock().unwrap();
+        let wait = acquire_slot(&mut history, Instant::now(), 2, Duration::from_secs(60));
+        assert!(wait.is_some(), "third request on a full window must wait");
+        assert!(wait.unwrap() <= Duration::from_secs(60));
     }
 
     #[test]
