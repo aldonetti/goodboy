@@ -4,6 +4,11 @@ The index for Goodboy's documentation. Start here to find the right file for
 what you're doing, then load only what your role needs. Every doc has one job
 and one owner. If a concept lives in two places, one of them is wrong.
 
+> **End-user docs live elsewhere.** The files below are for contributors. If you
+> are looking for the **user manual** (how to use the app, in Italian), see
+> [`user-guide/README.md`](./user-guide/README.md) — quick start, use cases, and
+> feature reference for people who run Goodboy, not build it.
+
 ## Role to doc matrix
 
 Which docs each role loads. Rows are roles, a check means "load this when
@@ -104,6 +109,12 @@ Every doc, its one-line purpose, and the roles that load it.
 | [architecture.md](architecture.md)                          | Repo architecture, subprocess env, provider system, vscode integration.                           | all code roles, onboarding              |
 | [testing.md](testing.md)                                    | Test rules and the golden rule.                                                                   | planner, implementer, reviewer          |
 | [dependencies.md](dependencies.md)                          | Dependency policy, single source of truth.                                                        | planner, implementer, reviewer          |
+
+### User guide (end-user)
+
+| Doc                                          | Purpose                                                                                                                  | Roles    |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | -------- |
+| [user-guide/README.md](user-guide/README.md) | End-user manual (Italian): quick start, use cases, feature reference. Separate audience from the contributor docs above. | end-user |
 
 ### Per-workspace
 
